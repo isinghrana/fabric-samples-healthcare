@@ -59,7 +59,7 @@
 
 p_lakehouse_name = ""                                       # empty = the notebook's default lakehouse (set by nb_fda_install)
 p_github_repo = "isinghrana/fabric-samples-healthcare"      # GitHub repository holding the artifacts
-p_github_branch = "main"                                    # branch to install from
+p_github_branch = "isr-fda-1"                               # branch to install from
 p_github_folder = "fda_adverse_event_dataset"               # folder holding install-manifest.json and the artifacts
 p_refresh = True                                            # refresh (frame) the semantic model after installing it
 
