@@ -43,6 +43,7 @@
 # - Gold tables contain no array, struct or map columns, for Direct Lake, the SQL analytics endpoint, Data Agent and Rayfin.
 # - FAERS reports are unvalidated. Counts do not establish causality or incidence.
 # - The session holds a fixed 8 executors (64 cores) so the large joins and aggregations don't wait on dynamic allocation.
+# - Ends by refreshing the `FDA Adverse Events` Direct Lake semantic model (`p_semantic_model_name`), which `nb_fda_install` creates before any data is loaded. A Direct Lake model only reads tables that existed at its last refresh, so it shows the new Gold data only after this refresh. The step is skipped if the model isn't in the workspace.
 # - Runs as the last step of the `pl_fda_one_time_build` pipeline. Its default lakehouse is set when `nb_fda_install` installs it, so no lakehouse needs to be attached by hand.
 
 # CELL ********************
@@ -72,6 +73,7 @@ p_silver_schema = "silver"
 p_gold_schema = "gold"
 p_min_cases = 3            # minimum co-reported cases (a) for agg_drug_reaction
 p_recent_years = 3         # length of the recent-period window, ending at the latest receive date
+p_semantic_model_name = "FDA Adverse Events"   # Direct Lake model to refresh after the build; empty = skip
 
 # METADATA ********************
 
@@ -97,6 +99,7 @@ p_silver_schema = str(param(p_silver_schema, "silver"))
 p_gold_schema = str(param(p_gold_schema, "gold"))
 p_min_cases = int(param(p_min_cases, 3))
 p_recent_years = int(param(p_recent_years, 3))
+p_semantic_model_name = str(param(p_semantic_model_name, "")).strip()
 RECENT = f"last_{p_recent_years}_years"
 
 spark.conf.set("spark.sql.parquet.vorder.default", "true")
@@ -420,7 +423,62 @@ print("Top all-time suspect drug × reaction pairs by report count:")
 failed = [k for k, v in checks.items() if not v]
 if failed:
     raise AssertionError(f"Gold validation failed: {failed}")
-notebookutils.notebook.exit(json.dumps({"row_counts": row_counts, "checks": checks}))
+
+# METADATA ********************
+
+# META {
+# META   "language": "python",
+# META   "language_group": "synapse_pyspark"
+# META }
+
+# MARKDOWN ********************
+
+# ## Refresh the semantic model
+# For Direct Lake, a refresh copies no data. It points the model at the latest version of each Gold Delta table. The installer creates the model before any data is loaded, and Direct Lake's automatic updates don't pick up tables that didn't exist at the model's last refresh, so this refresh is what makes the report show data. The notebook waits for it and fails if it fails.
+
+# CELL ********************
+
+import time
+
+import requests
+
+refresh_status = "skipped (p_semantic_model_name is empty)"
+if p_semantic_model_name:
+    PBI_GROUP = f"https://api.powerbi.com/v1.0/myorg/groups/{notebookutils.runtime.context['currentWorkspaceId']}"
+
+    def pbi(method, url, body=None):
+        token = notebookutils.credentials.getToken("pbi")
+        return requests.request(method, url, headers={"Authorization": f"Bearer {token}"}, json=body, timeout=60)
+
+    response = pbi("GET", f"{PBI_GROUP}/datasets")
+    response.raise_for_status()
+    models = [m for m in response.json()["value"] if m["name"] == p_semantic_model_name]
+    if not models:
+        refresh_status = f"skipped ('{p_semantic_model_name}' is not in this workspace)"
+    else:
+        refreshes_url = f"{PBI_GROUP}/datasets/{models[0]['id']}/refreshes"
+        response = pbi("POST", refreshes_url, {"type": "full"})
+        if response.status_code != 202:
+            raise RuntimeError(f"Could not start the refresh: HTTP {response.status_code} {response.text[:2000]}")
+        refresh_url = f"{refreshes_url}/{response.headers['Location'].rstrip('/').split('/')[-1]}"
+        deadline = time.time() + 900
+        while True:
+            time.sleep(10)
+            response = pbi("GET", refresh_url)
+            response.raise_for_status()
+            detail = response.json()
+            if detail.get("status") in ("Completed", "Failed", "Cancelled", "Disabled"):
+                break
+            if time.time() > deadline:
+                raise TimeoutError(f"The semantic model refresh did not finish within 15 minutes: {refresh_url}")
+        if detail["status"] != "Completed":
+            raise RuntimeError(f"Semantic model refresh ended with status {detail['status']}: "
+                               f"{json.dumps(detail.get('messages'))[:2000]}")
+        refresh_status = "completed"
+print(f"Semantic model refresh: {refresh_status}")
+
+notebookutils.notebook.exit(json.dumps({"row_counts": row_counts, "checks": checks,
+                                        "semantic_model_refresh": refresh_status}))
 
 # METADATA ********************
 

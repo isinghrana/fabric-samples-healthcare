@@ -2,13 +2,13 @@
 
 > **Status:** Built and tested. A clean install in a scratch workspace from branch `isr-fda-1`, with `p_quarters = 2004q1`, succeeded. The installer took about 100 s on 1 executor and installed the items from the `workspace/` folder (Git integration layout). The pipeline then ran Download (on executors) → Silver → Gold in 12 minutes, with every validation check passing. The default `p_github_branch = main` works once `isr-fda-1` is merged.
 >
-> **Goal:** A user downloads one notebook from GitHub, imports it into a Fabric workspace and runs it. With no manual steps, it creates the lakehouse, installs the notebooks and pipeline from GitHub, and starts the pipeline that downloads the openFDA data and builds Silver and Gold.
+> **Goal:** A user downloads one notebook from GitHub, imports it into a Fabric workspace and runs it. With no manual steps, it creates the lakehouse, installs the notebooks, pipeline, semantic model and report from GitHub, and starts the pipeline that downloads the openFDA data and builds Silver and Gold.
 
 ---
 
 ## 1. User experience
 
-1. Download `nb_fda_install.ipynb` from the GitHub repository.
+1. Download `install/nb_fda_install.ipynb` from the GitHub repository.
 2. In a Fabric workspace that has a capacity assigned, select **Import → Notebook → From this computer**.
 3. Open the notebook, optionally change the parameters cell, then select **Run all**. No lakehouse needs to be attached.
 4. After a few minutes the notebook finishes and prints the items it created and a link to the running pipeline. The pipeline keeps running on its own (an hour or more for the full dataset).
@@ -26,12 +26,11 @@ Running the installer again is safe: existing items are updated instead of dupli
 | `nb_fda_00_download_dataset` | Notebook | `workspace/nb_fda_00_download_dataset.Notebook/notebook-content.py` | Default lakehouse set to the new lakehouse |
 | `nb_fda_01_silver_load` | Notebook | `workspace/nb_fda_01_silver_load.Notebook/notebook-content.py` | Default lakehouse set to the new lakehouse |
 | `nb_fda_02_gold_build` | Notebook | `workspace/nb_fda_02_gold_build.Notebook/notebook-content.py` | Default lakehouse set to the new lakehouse |
-| `nb_fda_03_install_semantic_model_report` | Notebook | `workspace/nb_fda_03_install_semantic_model_report.Notebook/notebook-content.py` | Default lakehouse set to the new lakehouse. Runs as the pipeline's last step |
-| `pl_fda_one_time_build` | Data pipeline | `workspace/pl_fda_one_time_build.DataPipeline/pipeline-content.json` | Download → Load Silver → Build Gold → Install Semantic Model and Report, with its activities pointed at the installed notebooks |
-| `FDA Adverse Events` | Semantic model (Direct Lake) | `workspace/FDA Adverse Events.SemanticModel/` (TMDL) | Installed by `nb_fda_03_install_semantic_model_report` after Gold is built, with its OneLake connection pointed at the new lakehouse, then refreshed |
-| `FDA Adverse Events` | Report | `workspace/FDA Adverse Events.Report/` (PBIR) | Installed by `nb_fda_03_install_semantic_model_report` and bound to the semantic model by ID |
+| `pl_fda_one_time_build` | Data pipeline | `workspace/pl_fda_one_time_build.DataPipeline/pipeline-content.json` | Download → Load Silver → Build Gold, with its activities pointed at the installed notebooks. Build Gold ends by refreshing the semantic model |
+| `FDA Adverse Events` | Semantic model (Direct Lake) | `workspace/FDA Adverse Events.SemanticModel/` (TMDL) | Created by the installer **before any data exists**, with its OneLake connection pointed at the new lakehouse. It can't show data until it is refreshed after Gold is built: Direct Lake's automatic updates don't pick up tables that didn't exist at the model's last refresh (tested: a model created before its table still failed 9 minutes after the table was written, and one refresh fixed it). `nb_fda_02_gold_build` does that refresh as its last step (`p_semantic_model_name`) |
+| `FDA Adverse Events` | Report | `workspace/FDA Adverse Events.Report/` (PBIR) | Created by the installer and bound to the semantic model by ID. Creating it before the model has data works |
 
-Source paths are relative to `fda_adverse_event_dataset/`. The `workspace/` folder uses the Fabric Git integration layout: one `<name>.<Type>` folder per item with a `.platform` file and the item's content file, exported from the development workspace with the Fabric CLI (§5.3).
+Source paths are relative to `fda_adverse_event_dataset/`; the installer and its manifest are in `install/`. The `workspace/` folder uses the Fabric Git integration layout: one `<name>.<Type>` folder per item with a `.platform` file and the item's content file, exported from the development workspace with the Fabric CLI (§5.3).
 
 Everything is created in the workspace the installer runs in. Item names are fixed, so the Silver and Gold notebooks, the pipeline and the docs match.
 
@@ -78,12 +77,13 @@ The installer only calls REST APIs and GitHub; it never uses Spark. Its first ce
 |---|---|---|
 | 0 | `%%configure` | Driver-only session (§3.1) |
 | 1 | Parameters | §3.2 |
-| 2 | Download artifacts from GitHub | Reads `install-manifest.json` (§4) from `https://raw.githubusercontent.com/{repo}/{branch}/{folder}/`, then `notebook-content.py` and `pipeline-content.json` from each item folder it lists. Checks HTTP 200, that each notebook is a Fabric notebook source file and that the pipeline is valid JSON. Retries on transient errors. Nothing is written to Fabric until every file has downloaded. |
+| 2 | Download artifacts from GitHub | Reads `install/install-manifest.json` (§4) from `https://raw.githubusercontent.com/{repo}/{branch}/{folder}/`, then `notebook-content.py` and `pipeline-content.json` from each item folder it lists, and every file of the semantic model and report folders (listed with the GitHub tree API). Checks HTTP 200, that each notebook is a Fabric notebook source file and that the pipeline is valid JSON. Retries on transient errors. Nothing is written to Fabric until every file has downloaded. |
 | 3 | Create or reuse the lakehouse | Works in the workspace the notebook runs in (`notebookutils.runtime.context["currentWorkspaceId"]`) and calls the Fabric REST API with the signed-in user's token (`notebookutils.credentials.getToken("pbi")`). Lists lakehouses and reuses an exact name match; otherwise `POST /v1/workspaces/{ws}/lakehouses` with `creationPayload.enableSchemas = true`, then polls the long-running operation. Fails if an existing lakehouse with that name is not schema-enabled. |
 | 4 | Install the notebooks | For each notebook, rewrites the notebook-level `# META` block at the top of `notebook-content.py` so that `dependencies.lakehouse` (`default_lakehouse`, `default_lakehouse_name`, `default_lakehouse_workspace_id`, `known_lakehouses`) points to the lakehouse from step 3. A new notebook is created with `POST /items` and an existing one is updated with `updateDefinition` (part `notebook-content.py`). Both long-running operations are polled until done. |
 | 5 | Install the pipeline | The exported pipeline refers to the development workspace's ID and notebook IDs. Using `sourceWorkspaceId` and each notebook's `sourceItemId` from the manifest, it replaces them with this workspace's ID and the notebook IDs from step 4, and fails if any source ID remains. Then it creates the pipeline (part `pipeline-content.json`) or updates its definition. |
-| 6 | Start the pipeline (asynchronous) | If `p_run_pipeline` is true: first checks the pipeline's job instances. If a run is `NotStarted` or `InProgress`, it reports that run instead of starting another. Otherwise it calls `POST /v1/workspaces/{ws}/items/{pipelineId}/jobs/instances?jobType=Pipeline` with `p_quarters`. It reads the run ID from the `Location` header and **does not poll**. |
-| 7 | Summary | Prints a table of the items with their IDs and links, the pipeline run ID, the expected duration, and how to check the status: the pipeline's **Run history** link (`https://app.fabric.microsoft.com/groups/{ws}/pipelines/{id}`) and the **Monitoring hub**. It also explains how to resume: rerun the pipeline, and completed work is skipped. |
+| 6 | Install the semantic model and report | Replaces the OneLake URL in the model's `definition/expressions.tmdl` with this workspace and lakehouse, then creates the model (format `TMDL`) or updates its definition. Rewrites the report's `definition.pbir` from the relative `byPath` reference to `byConnection` `semanticmodelid=<id>` and creates the report (format `PBIR`) or updates it. If `Tables/gold/fact_report` already exists (a rerun), it also refreshes the model; otherwise Build Gold does. |
+| 7 | Start the pipeline (asynchronous) | If `p_run_pipeline` is true: first checks the pipeline's job instances. If a run is `NotStarted` or `InProgress`, it reports that run instead of starting another. Otherwise it calls `POST /v1/workspaces/{ws}/items/{pipelineId}/jobs/instances?jobType=Pipeline` with `p_quarters`. It reads the run ID from the `Location` header and **does not poll**. |
+| 8 | Summary | Prints a table of the items with their IDs and links, the pipeline run ID, the expected duration, and how to check the status: the pipeline's **Run history** link (`https://app.fabric.microsoft.com/groups/{ws}/pipelines/{id}`) and the **Monitoring hub**. It also explains how to resume: rerun the pipeline, and completed work is skipped. |
 
 ### 3.4 Behaviour and safeguards
 
@@ -108,6 +108,12 @@ The manifest lists what to install, so the installer code doesn't change when ar
     { "name": "nb_fda_01_silver_load",      "folder": "nb_fda_01_silver_load.Notebook",      "sourceItemId": "...", "description": "..." },
     { "name": "nb_fda_02_gold_build",       "folder": "nb_fda_02_gold_build.Notebook",       "sourceItemId": "...", "description": "..." }
   ],
+  "semanticModels": [
+    { "name": "FDA Adverse Events", "folder": "FDA Adverse Events.SemanticModel", "description": "..." }
+  ],
+  "reports": [
+    { "name": "FDA Adverse Events", "folder": "FDA Adverse Events.Report", "semanticModel": "FDA Adverse Events", "description": "..." }
+  ],
   "pipelines": [
     { "name": "pl_fda_one_time_build", "folder": "pl_fda_one_time_build.DataPipeline", "sourceItemId": "...", "description": "..." }
   ],
@@ -115,7 +121,7 @@ The manifest lists what to install, so the installer code doesn't change when ar
 }
 ```
 
-The lakehouse name comes from the `p_lakehouse_name` parameter, not from the manifest.
+The lakehouse name comes from the `p_lakehouse_name` parameter, not from the manifest. The semantic model and report need no source IDs: the model's lakehouse URL is matched by pattern, and the report is bound to the installed model's ID.
 
 ---
 
@@ -143,10 +149,10 @@ The lakehouse name comes from the `p_lakehouse_name` parameter, not from the man
 
 - `fda_adverse_event_dataset/workspace/` holds the notebooks and the pipeline in the Fabric Git integration layout. It is produced with the Fabric CLI: `fab export "<workspace>.Workspace/<item>" -o <folder> -f`, with `--format .py` for notebooks, as Git integration stores them. Two steps follow the export:
   - each `.platform` gets a stable, unique `logicalId`, because the CLI writes all zeros and Git integration needs unique IDs;
-  - the item IDs in the development workspace are written to `install-manifest.json`.
+  - the item IDs in the development workspace are written to `install/install-manifest.json`.
 - The exported files keep the development workspace's IDs (the lakehouse binding in each notebook, and the notebook and workspace IDs in the pipeline). The installer replaces them at install time (§3.3).
 - Known Fabric CLI 1.7.0 issue: `fab export --format .py` fails with `string indices must be integers` when a notebook's text contains the word "cells". The notebooks avoid that word.
-- `nb_fda_install.ipynb`, `install-manifest.json` and this plan are in `fda_adverse_event_dataset/`. `README.md` has a **Quick install** section.
+- `nb_fda_install.ipynb` and `install-manifest.json` are in `fda_adverse_event_dataset/install/`; this plan and `README.md` (with a **Quick install** section) are in `fda_adverse_event_dataset/`.
 - **The artifacts must be on the branch the installer reads.** They are pushed to `isr-fda-1`; until that branch is merged to `main`, install with `p_github_branch = isr-fda-1`.
 
 ---
@@ -188,3 +194,4 @@ The lakehouse name comes from the `p_lakehouse_name` parameter, not from the man
 | 3 | `%%configure` on the other notebooks | Silver and Gold are unchanged (8 executors). The download notebook also holds 8 executors, because it now unzips on the executors |
 | 4 | Pipeline name | Keep `pl_fda_one_time_build` |
 | 5 | Workspace folder | None; items are created at the workspace root |
+| 6 | Semantic model and report | Installed by `nb_fda_install` before the data is loaded (no separate install notebook or pipeline step); `nb_fda_02_gold_build` refreshes the model at the end of every build |

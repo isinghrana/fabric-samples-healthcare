@@ -1,6 +1,6 @@
 {
     "properties": {
-        "description": "One-time build of the FDA adverse event medallion: download the openFDA files -> JSON (Bronze) -> Silver -> Gold -> semantic model and report. Every step is restartable; rerunning skips files already downloaded and quarters already loaded.",
+        "description": "One-time build of the FDA adverse event medallion: download the openFDA files -> JSON (Bronze) -> Silver -> Gold, then refresh the FDA Adverse Events semantic model. Every step is restartable; rerunning skips files already downloaded and quarters already loaded.",
         "parameters": {
             "p_quarters": {
                 "type": "string",
@@ -186,30 +186,6 @@
                             "type": "int"
                         }
                     }
-                }
-            },
-            {
-                "name": "Install Semantic Model and Report",
-                "description": "Install or update the FDA Adverse Events Direct Lake semantic model and Power BI report, then refresh the model so it reads the new Gold tables.",
-                "type": "TridentNotebook",
-                "dependsOn": [
-                    {
-                        "activity": "Build Gold",
-                        "dependencyConditions": [
-                            "Succeeded"
-                        ]
-                    }
-                ],
-                "policy": {
-                    "timeout": "0.01:00:00",
-                    "retry": 1,
-                    "retryIntervalInSeconds": 120,
-                    "secureOutput": false,
-                    "secureInput": false
-                },
-                "typeProperties": {
-                    "notebookId": "b7cdd6f6-9ec3-4d08-8038-acabe13d1053",
-                    "workspaceId": "13e6d67e-3693-4f4a-898b-5d0949b4aa9c"
                 }
             }
         ]

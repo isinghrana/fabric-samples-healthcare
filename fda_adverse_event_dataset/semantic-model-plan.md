@@ -15,7 +15,7 @@ The design is deliberately simple:
 Inputs:
 
 - [medallion-architecture-plan.md](./medallion-architecture-plan.md): the Gold design (§4) and the disclaimer (§8)
-- [data-dictionary.html](./data-dictionary.html): column definitions and lineage
+- [data-dictionary.md](./data-dictionary.md): column definitions and lineage
 - Reviews of the live Gold data on 2026-12-13 and 2026-12-14. Their findings are listed in [§3](#3-gold-prerequisites).
 
 ---
@@ -160,7 +160,7 @@ The remaining `agg_*` tables stay in Gold unchanged; the PRR/ROR table `agg_drug
   - no placeholder values remain
   - the number of distinct indications is about 21K
   - row counts are unchanged
-- Update the `drug_indication` and `reaction_pt` entries in [data-dictionary.html](./data-dictionary.html).
+- Update the `drug_indication` and `reaction_pt` entries in [data-dictionary.md](./data-dictionary.md).
 
 ### 3.2 P0 co-medication tables
 
@@ -178,7 +178,7 @@ Notes:
   - row counts equal their source tables
   - `drug_key` is unique in `dim_comedication`
   - no `drug_key` in the fact table is missing from `dim_comedication`
-- Add both tables to [data-dictionary.html](./data-dictionary.html) and to the medallion plan §4.1.
+- Add both tables to [data-dictionary.md](./data-dictionary.md) and to the medallion plan §4.1.
 
 ---
 
@@ -533,9 +533,9 @@ Model object names are a contract with the app. Renaming any of them is a breaki
 
 ## 11. Build, deploy, and validate
 
-1. **Gold P0 changes:** apply the term cleanup (§3.1), write the co-medication tables (§3.2), rerun `nb_fda_02_gold_build`, and update [data-dictionary.html](./data-dictionary.html).
+1. **Gold P0 changes:** apply the term cleanup (§3.1), write the co-medication tables (§3.2), rerun `nb_fda_02_gold_build`, and update [data-dictionary.md](./data-dictionary.md).
 2. **Build the model** with the Power BI Modeling MCP in one pass: the shared expression, then tables and columns, then relationships, then measures, then hierarchies and descriptions. Name it **FDA Adverse Events** and deploy it to `hlsfdaadverseeventsdemowus001`.
-3. **Store it as PBIP/TMDL** in `fda_adverse_event_dataset/workspace/`. Add it to `install-manifest.json` so `nb_fda_install` remaps the IDs.
+3. **Store it as PBIP/TMDL** in `fda_adverse_event_dataset/workspace/`. Add it to `install/install-manifest.json` so `nb_fda_install` installs it.
 4. **Reconcile with SQL on Gold:**
 
 | Check | Expected |

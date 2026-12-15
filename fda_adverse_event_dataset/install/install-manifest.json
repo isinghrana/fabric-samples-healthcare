@@ -19,12 +19,6 @@
       "folder": "nb_fda_02_gold_build.Notebook",
       "sourceItemId": "4cdbb612-6ab7-4b60-8eb9-c840af265592",
       "description": "Builds the Gold star schema and insight tables from Silver"
-    },
-    {
-      "name": "nb_fda_03_install_semantic_model_report",
-      "folder": "nb_fda_03_install_semantic_model_report.Notebook",
-      "sourceItemId": "b7cdd6f6-9ec3-4d08-8038-acabe13d1053",
-      "description": "Installs the FDA Adverse Events Direct Lake semantic model and Power BI report, refreshes the model, and binds the report to it"
     }
   ],
   "semanticModels": [
@@ -47,7 +41,7 @@
       "name": "pl_fda_one_time_build",
       "folder": "pl_fda_one_time_build.DataPipeline",
       "sourceItemId": "cd59c95e-5dac-4d6c-aa43-95be2aa87ae0",
-      "description": "Download Dataset -> Load Silver -> Build Gold -> Install Semantic Model and Report"
+      "description": "Download Dataset -> Load Silver -> Build Gold (Build Gold also refreshes the semantic model)"
     }
   ],
   "runPipeline": "pl_fda_one_time_build"

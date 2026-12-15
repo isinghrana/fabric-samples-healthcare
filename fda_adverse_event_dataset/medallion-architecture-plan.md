@@ -433,12 +433,12 @@ Disproportionality statistics (PRR, ROR, chi-square) are not computed, to keep t
 
 | Artifact | Fabric item | Source in this folder |
 |---|---|---|
-| Installer (creates the lakehouse and all items below, then starts the pipeline) | `nb_fda_install` | [nb_fda_install.ipynb](./nb_fda_install.ipynb), [install-manifest.json](./install-manifest.json); design in [installation-plan.md](./installation-plan.md) |
+| Installer (creates the lakehouse and all items below, then starts the pipeline) | `nb_fda_install` | [install/nb_fda_install.ipynb](./install/nb_fda_install.ipynb), [install/install-manifest.json](./install/install-manifest.json); design in [installation-plan.md](./installation-plan.md) |
 | Download notebook (pipeline step 1) | `nb_fda_00_download_dataset` | [workspace/nb_fda_00_download_dataset.Notebook](./workspace/nb_fda_00_download_dataset.Notebook) |
 | Silver load notebook (pipeline step 2) | `nb_fda_01_silver_load` | [workspace/nb_fda_01_silver_load.Notebook](./workspace/nb_fda_01_silver_load.Notebook) |
 | Gold build notebook (pipeline step 3) | `nb_fda_02_gold_build` | [workspace/nb_fda_02_gold_build.Notebook](./workspace/nb_fda_02_gold_build.Notebook) |
-| Orchestration pipeline: Download Dataset → Load Silver → Build Gold → Install Semantic Model and Report | `pl_fda_one_time_build` | [workspace/pl_fda_one_time_build.DataPipeline](./workspace/pl_fda_one_time_build.DataPipeline) |
-| Semantic model and report install (pipeline step 4) | `nb_fda_03_install_semantic_model_report` | [workspace/nb_fda_03_install_semantic_model_report.Notebook](./workspace/nb_fda_03_install_semantic_model_report.Notebook) |
+| Orchestration pipeline: Download Dataset → Load Silver → Build Gold (Build Gold ends by refreshing the semantic model) | `pl_fda_one_time_build` | [workspace/pl_fda_one_time_build.DataPipeline](./workspace/pl_fda_one_time_build.DataPipeline) |
+| Direct Lake semantic model and Power BI report (installed by `nb_fda_install`) | `FDA Adverse Events` | [workspace/FDA Adverse Events.SemanticModel](./workspace/FDA%20Adverse%20Events.SemanticModel), [workspace/FDA Adverse Events.Report](./workspace/FDA%20Adverse%20Events.Report) |
 
 The `workspace/` folder uses the Fabric Git integration layout and is exported from the development workspace with the Fabric CLI.
 
@@ -459,7 +459,7 @@ Blank or missing values use the defaults below. Pipeline runs pass an empty para
 
 ### Run the full build
 
-1. **New workspace:** import `nb_fda_install.ipynb` and run it. It creates the lakehouse, installs the notebooks and the pipeline, and starts the pipeline (see [installation-plan.md](./installation-plan.md)). **Existing install:** open `pl_fda_one_time_build` and select **Run**. The download step skips files already present, then every quarter is loaded into `silver` and `gold` is built. Set `p_reset = true` to rebuild Silver from scratch.
+1. **New workspace:** import `install/nb_fda_install.ipynb` and run it. It creates the lakehouse, installs the notebooks, the pipeline, the semantic model and the report, and starts the pipeline (see [installation-plan.md](./installation-plan.md)). **Existing install:** open `pl_fda_one_time_build` and select **Run**. The download step skips files already present, then every quarter is loaded into `silver` and `gold` is built. Set `p_reset = true` to rebuild Silver from scratch.
 2. If an activity fails or times out, run the pipeline again with `p_reset = false`. Files already downloaded and quarters already marked `Succeeded` in `silver.load_log` are skipped.
 3. Check the notebook exit values:
    - **Silver** exits with report counts, orphan checks, lineage checks, distinct drug names, rows per `drug_name_source`, and any quarters with count mismatches or corrupt files. It also prints the top 25 suspect drugs for a spot-check.
