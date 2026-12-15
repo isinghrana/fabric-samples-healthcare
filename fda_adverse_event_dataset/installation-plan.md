@@ -126,14 +126,14 @@ The lakehouse name comes from the `p_lakehouse_name` parameter, not from the man
 | Change | Details |
 |---|---|
 | New first activity **Download Dataset** | Runs `nb_fda_00_download_dataset`. Timeout `1.00:00:00`, retry 1 (the notebook skips files already downloaded, so a retry only redoes failed files). **Load Silver** then depends on it succeeding. |
-| New pipeline parameters | `p_max_parallel_downloads` (16) and `p_overwrite_existing` (false), passed to the download notebook. `p_quarters` is passed to **both** Download and Load Silver, so a demo install downloads and loads the same quarters. |
+| New pipeline parameters | `p_overwrite_existing` (false), passed to the download notebook. `p_quarters` is passed to **both** Download and Load Silver, so a demo install downloads and loads the same quarters. |
 | Description | Download → Silver → Gold. |
 
 ### 5.2 Notebooks
 
 | Notebook | Change | Why |
 |---|---|---|
-| `nb_fda_00_download_dataset` | Downloads and unzips on the **Spark executors** instead of in driver threads. A `%%configure` cell requests 8 executors, like Silver and Gold. The notebook doesn't wait for them: executors join over the first few minutes, and Spark hands them queued tasks as they arrive. Downloads run as `p_max_parallel_downloads` tasks, with files grouped so each task gets a similar total size. Unzips run as one task per file, largest first. The lakehouse mount `/lakehouse/default` exists on every executor, so the tasks use plain file I/O. On 7 quarters (218 files) it downloaded 20.6 GB in 20 s and unzipped 107 GB in 36 s; driver-thread unzipping had taken over an hour for the full dataset. | Speed |
+| `nb_fda_00_download_dataset` | Downloads and unzips on the **Spark executors** instead of in driver threads. A `%%configure` cell requests 8 executors, like Silver and Gold. The notebook doesn't wait for them. Downloads and unzips each run as one task per file, largest first, so tasks stay queued and executors that join late (nodes can take about 10 minutes) pick up work as they arrive. An earlier design ran downloads as 16 fixed groups, which filled the first two executors and left the other six idle. The lakehouse mount `/lakehouse/default` exists on every executor, so the tasks use plain file I/O. On 7 quarters (218 files) it downloaded 20.6 GB in 20 s and unzipped 107 GB in 36 s; driver-thread unzipping had taken over an hour for the full dataset. | Speed |
 | `nb_fda_00_download_dataset` | Fails with a clear message if no default lakehouse is attached. Without this check, `/lakehouse/default/Files` would be created on the driver's local disk and the download would go there. The header notes that it is the first pipeline step and that the installer sets its lakehouse | Fresh installs |
 | `nb_fda_01_silver_load` | Fails with a clear message if `p_source_path` has no openFDA JSON files ("run `nb_fda_00_download_dataset` first"). The header notes its place in the pipeline and that the installer sets its lakehouse | Fresh installs |
 | `nb_fda_02_gold_build` | Fails with a clear message if any Silver table is missing ("run `nb_fda_01_silver_load` first"). The header notes its place in the pipeline and that the installer sets its lakehouse | Fresh installs |

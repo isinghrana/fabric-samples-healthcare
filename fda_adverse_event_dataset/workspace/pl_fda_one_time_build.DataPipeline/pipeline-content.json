@@ -6,10 +6,6 @@
                 "type": "string",
                 "defaultValue": ""
             },
-            "p_max_parallel_downloads": {
-                "type": "int",
-                "defaultValue": 16
-            },
             "p_overwrite_existing": {
                 "type": "bool",
                 "defaultValue": false
@@ -66,13 +62,6 @@
                                 "type": "Expression"
                             },
                             "type": "string"
-                        },
-                        "p_max_parallel_downloads": {
-                            "value": {
-                                "value": "@pipeline().parameters.p_max_parallel_downloads",
-                                "type": "Expression"
-                            },
-                            "type": "int"
                         },
                         "p_overwrite_existing": {
                             "value": {

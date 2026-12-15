@@ -41,7 +41,7 @@
 
 # ## Session size
 # 
-# Like the Silver and Gold notebooks, the session requests a fixed 8 executors (64 cores). Executors join over the first few minutes of the session; the notebook doesn't wait for them, because Spark hands queued tasks to each executor as soon as it joins. This must be the first code cell.
+# Like the Silver and Gold notebooks, the session requests a fixed 8 executors (64 cores). Executors can take several minutes to join. The notebook doesn't wait for them: downloads and unzips both run as one Spark task per file, so there are always queued tasks and each executor picks up work as soon as it joins. This must be the first code cell.
 
 # CELL ********************
 
@@ -68,12 +68,11 @@
 
 # ## Parameters
 # 
-# `p_max_parallel_downloads` is the number of download tasks, and so the number of files downloaded at the same time. Unzipping has no limit of its own: it uses every executor core.
+# There is no download concurrency setting: one file is downloaded per executor core (64 at once with 8 executors). openFDA throttling (429/503) is handled by retries with back-off.
 
 # PARAMETERS CELL ********************
 
 p_quarters = ""                  # comma-separated quarters to process, e.g. "2004q1,2025q4,all_other"; empty = every file
-p_max_parallel_downloads = 16    # concurrent downloads; try 24-32 if no 429/503 retries appear, lower it if they do
 p_overwrite_existing = False     # True re-downloads and re-unzips files that already exist (use when openFDA republishes)
 p_download_folder = "fda_ds"
 p_unzip_folder = "fda_ds_unzipped"
@@ -114,7 +113,6 @@ def as_bool(value):
 
 
 QUARTERS = {q.strip().lower() for q in (param(p_quarters, "") or "").split(",") if q.strip()}
-MAX_PARALLEL_DOWNLOADS = max(1, int(param(p_max_parallel_downloads, 16)))
 OVERWRITE_EXISTING = as_bool(param(p_overwrite_existing, False))
 
 LAKEHOUSE_ROOT = Path("/lakehouse/default/Files")
@@ -159,7 +157,6 @@ def summarize(step, results, start, done_status):
 
 
 print(f"Quarters:           {', '.join(sorted(QUARTERS)) if QUARTERS else 'all'}")
-print(f"Parallel downloads: {MAX_PARALLEL_DOWNLOADS}")
 print(f"Overwrite existing: {OVERWRITE_EXISTING}")
 print(f"Download folder:    {DOWNLOAD_DIRECTORY}")
 print(f"Unzip folder:       {UNZIP_DIRECTORY}")
@@ -229,13 +226,13 @@ print(f"Files selected:      {len(download_items):,}  ({sum(i['size_mb'] for i i
 
 # ## Step 2: Download the zip files on the executors
 # 
-# The files are split into `p_max_parallel_downloads` groups of about equal total size (using the sizes in `download.json`), and each group is downloaded by one Spark task. So that many files download at once, spread across the executor nodes:
+# Each file is downloaded by its own Spark task, and the tasks are queued largest first (using the sizes in `download.json`) so the biggest files don't finish last. One file downloads per executor core, and executors that join late take tasks from the queue, so every node is used without waiting for the session to reach full size. A slow file only delays its own task:
 # - **One HTTP session per task** with automatic retries. Timeouts, 429 (Too Many Requests) and 5xx errors are retried up to 5 times with exponential back-off, and the server's `Retry-After` header is honoured.
 # - **Streaming in 8 MB chunks**, so a large file is never held in memory.
 # - **Safe writes**: data goes to a `.partial` file that is renamed only after the full file (checked against `Content-Length`) has arrived, so the unzip step never sees a half-downloaded zip.
 # - **Restartable**: files that already exist are skipped unless `p_overwrite_existing` is `True`.
 # 
-# A task records a failed file and moves on to its next file, instead of failing the whole Spark job. The cell fails at the end if any file could not be downloaded. Re-run it to retry only the failed files.
+# A task records a failed file instead of failing the whole Spark job. The cell fails at the end if any file could not be downloaded. Re-run it to retry only the failed files.
 
 # CELL ********************
 
@@ -300,8 +297,8 @@ def download_file(session, item):
         raise
 
 
-def download_group(items):
-    """Spark task: download a group of files, returning (file, status, bytes, error) for each."""
+def download_partition(items):
+    """Spark task: download the file(s) in one partition, returning (file, status, bytes, error) for each."""
     session = make_http_session()
     results = []
     for item in items:
@@ -313,17 +310,12 @@ def download_group(items):
     return results
 
 
-# Largest file first into the group with the smallest total, so every task gets a similar amount of data.
-groups = [[] for _ in range(min(MAX_PARALLEL_DOWNLOADS, len(download_items)))]
-group_mb = [0.0] * len(groups)
-for item in sorted(download_items, key=lambda i: i["size_mb"], reverse=True):
-    target = group_mb.index(min(group_mb))
-    groups[target].append(item)
-    group_mb[target] += item["size_mb"]
+# One partition (task) per file, largest first: Spark launches lower partition numbers first.
+download_queue = sorted(download_items, key=lambda i: i["size_mb"], reverse=True)
 
 start = time.time()
-sc.setJobDescription(f"Download {len(download_items):,} openFDA files in {len(groups)} tasks")
-download_results = sc.parallelize(groups, len(groups)).flatMap(download_group).collect()
+sc.setJobDescription(f"Download {len(download_queue):,} openFDA files")
+download_results = sc.parallelize(download_queue, len(download_queue)).mapPartitions(download_partition).collect()
 summarize("Download", download_results, start, "downloaded")
 
 # METADATA ********************

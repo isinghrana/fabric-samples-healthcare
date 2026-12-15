@@ -449,7 +449,6 @@ Blank or missing values use the defaults below. Pipeline runs pass an empty para
 | Parameter | Default | Used by | Purpose |
 |---|---|---|---|
 | `p_quarters` | `""` (all) | Download, Silver | Comma-separated subset to download and load, for example `2004q1,2025q4,all_other` |
-| `p_max_parallel_downloads` | `16` | Download | Number of download tasks, so files downloaded at once. Unzipping uses every executor core |
 | `p_overwrite_existing` | `false` | Download | Re-download and re-unzip files that already exist |
 | `p_files_per_batch` | `128` | Silver | Target number of JSON files per Spark batch. Quarters are never split. Larger batches amortize the fixed cost of each batch, about 35 s. |
 | `p_finalize` | `true` | Silver | Deduplicate report versions, then run `OPTIMIZE` and `VACUUM` |
