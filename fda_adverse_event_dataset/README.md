@@ -4,6 +4,7 @@ This sample builds a medallion lakehouse over the openFDA Drug Adverse Event (FA
 
 - **Plan and run guide:** [medallion-architecture-plan.md](./medallion-architecture-plan.md)
 - **Installer design:** [installation-plan.md](./installation-plan.md)
+- **Notebook optimization plan:** [notebook-optimization-plan.md](./notebook-optimization-plan.md) analyses a slow full download, reviews the notebooks' session settings and proposes fixes
 - **Semantic model plan:** [semantic-model-plan.md](./semantic-model-plan.md) designs the Direct Lake model for the Power BI report, Data Agent and Rayfin app
 - **Data dictionary and lineage:** [data-dictionary.md](./data-dictionary.md) lists every Silver and Gold table and column, with its source JSON field or derivation
 - **Fabric items**, in the [workspace/](./workspace) folder. It uses the Fabric Git integration layout (one `<name>.<Type>` folder per item, exported with the Fabric CLI):
