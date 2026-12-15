@@ -1,0 +1,11 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "Notebook",
+    "displayName": "nb_fda_03_install_semantic_model_report"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "8d3c6a51-2f4e-4b7a-9e1d-6c0f5a3b7e92"
+  }
+}

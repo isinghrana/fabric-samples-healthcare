@@ -1,0 +1,50 @@
+/// Other drugs on the same report as the selected Drug. Use for co-medication and comorbidity questions, not for the drug itself.
+table 'Report Co-medication'
+
+	/// Reports where the filtered drug was a suspect and this other drug was also listed. The selected drug is never its own co-medication.
+	measure 'Co-medication Reports' = CALCULATE ( [Suspect Drug Reports], KEEPFILTERS ( 'Co-medication'[Is Unknown] = FALSE () ) )
+		formatString: #,##0
+		displayFolder: Co-medication
+
+	/// Share of the drug's suspect reports that also list this co-medication.
+	measure 'Co-medication Share %' = ```
+			DIVIDE (
+			    [Co-medication Reports],
+			    CALCULATE ( [Suspect Drug Reports], REMOVEFILTERS ( 'Co-medication' ) )
+			)
+			```
+		formatString: 0.0%
+		displayFolder: Co-medication
+
+	column 'Report Key'
+		dataType: int64
+		isHidden
+		isAvailableInMdx: false
+		summarizeBy: none
+		sourceColumn: report_key
+
+	column 'Drug Key'
+		dataType: int64
+		isHidden
+		isAvailableInMdx: false
+		summarizeBy: none
+		sourceColumn: drug_key
+
+	/// Role of the other drug on the report: Suspect, Concomitant, Interacting, or Unknown.
+	column 'Co-medication Role'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: drug_role
+
+	/// Condition the other drug was taken for. Stands in for the patient's comorbidities, which FAERS doesn't record.
+	column 'Co-medication Indication'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: drug_indication
+
+	partition 'Report Co-medication' = entity
+		mode: directLake
+		source
+			entityName: fact_report_comedication
+			schemaName: gold
+			expressionSource: 'DirectLake - fda_adverse_events_lakehouse'

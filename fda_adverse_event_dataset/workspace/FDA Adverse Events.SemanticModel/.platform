@@ -1,0 +1,12 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "SemanticModel",
+    "displayName": "FDA Adverse Events",
+    "description": "Direct Lake model over the FAERS Gold star schema for the Power BI report, Data Agent and Rayfin app"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "5a0c1e7e-3f2b-4d8a-9c61-2f4b7d9e8a10"
+  }
+}

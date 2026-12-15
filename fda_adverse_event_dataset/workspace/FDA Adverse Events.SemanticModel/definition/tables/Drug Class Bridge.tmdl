@@ -1,0 +1,22 @@
+/// Links drugs to their pharmacologic classes (many-to-many). Technical table.
+table 'Drug Class Bridge'
+	isHidden
+
+	column 'Drug Key'
+		dataType: int64
+		isHidden
+		summarizeBy: none
+		sourceColumn: drug_key
+
+	column 'Pharm Class Key'
+		dataType: int64
+		isHidden
+		summarizeBy: none
+		sourceColumn: pharm_class_key
+
+	partition 'Drug Class Bridge' = entity
+		mode: directLake
+		source
+			entityName: bridge_drug_pharm_class
+			schemaName: gold
+			expressionSource: 'DirectLake - fda_adverse_events_lakehouse'

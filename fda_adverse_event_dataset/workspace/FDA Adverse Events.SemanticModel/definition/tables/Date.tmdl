@@ -1,0 +1,83 @@
+/// Calendar of FDA receive dates. Trends are analyzed by Year; 2026 covers January to September only.
+table Date
+	dataCategory: Time
+
+	column 'Date Key'
+		dataType: int64
+		isHidden
+		isAvailableInMdx: false
+		summarizeBy: none
+		sourceColumn: date_key
+
+	/// Calendar date (the report's FDA receive date).
+	column Date
+		dataType: dateTime
+		isKey
+		formatString: yyyy-mm-dd
+		summarizeBy: none
+		sourceColumn: date
+
+	/// Calendar year of the FDA receive date.
+	column Year
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: year
+
+	/// Quarter number 1-4.
+	column Quarter
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: quarter
+
+	/// Year and quarter, e.g. 2025-Q4.
+	column 'Year Quarter'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: year_quarter
+
+	/// Month number 1-12.
+	column Month
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: month
+
+	/// Month name, e.g. January. Sorted by month number.
+	column 'Month Name'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: month_name
+		sortByColumn: Month
+
+	/// Year and month, e.g. 2025-10.
+	column 'Year Month'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: year_month
+
+	/// First day of the month.
+	column 'Month Start Date'
+		dataType: dateTime
+		formatString: yyyy-mm-dd
+		summarizeBy: none
+		sourceColumn: month_start_date
+
+	hierarchy Calendar
+
+		level Year
+			column: Year
+
+		level Quarter
+			column: Quarter
+
+		level 'Month Name'
+			column: 'Month Name'
+
+	partition Date = entity
+		mode: directLake
+		source
+			entityName: dim_date
+			schemaName: gold
+			expressionSource: 'DirectLake - fda_adverse_events_lakehouse'

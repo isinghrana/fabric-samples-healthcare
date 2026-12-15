@@ -55,7 +55,7 @@ footer { color:var(--muted); font-size:12px; margin-top:40px; }
   <h4>Overview</h4>
   <ul><li><a href="#overview">Architecture &amp; flow</a></li><li><a href="#source">Source (Bronze)</a></li><li><a href="#relationships">Relationships</a></li></ul>
   <h4>Silver</h4><ul><li><a href='#silver-adverse-event-report'>adverse_event_report</a></li><li><a href='#silver-adverse-event-drug'>adverse_event_drug</a></li><li><a href='#silver-adverse-event-reaction'>adverse_event_reaction</a></li><li><a href='#silver-drug-pharm-class'>drug_pharm_class</a></li><li><a href='#silver-load-log'>load_log</a></li><li><a href='#silver-dq-log'>dq_log</a></li></ul>
-  <h4>Gold</h4><ul><li><a href='#gold-dim-date'>dim_date</a></li><li><a href='#gold-dim-drug'>dim_drug</a></li><li><a href='#gold-dim-reaction'>dim_reaction</a></li><li><a href='#gold-dim-country'>dim_country</a></li><li><a href='#gold-dim-pharm-class'>dim_pharm_class</a></li><li><a href='#gold-bridge-drug-pharm-class'>bridge_drug_pharm_class</a></li><li><a href='#gold-fact-report'>fact_report</a></li><li><a href='#gold-fact-report-drug'>fact_report_drug</a></li><li><a href='#gold-fact-report-reaction'>fact_report_reaction</a></li><li><a href='#gold-agg-report-trend-monthly'>agg_report_trend_monthly</a></li><li><a href='#gold-agg-drug-summary'>agg_drug_summary</a></li><li><a href='#gold-agg-drug-reaction'>agg_drug_reaction</a></li><li><a href='#gold-agg-drug-reaction-signal'>agg_drug_reaction_signal</a></li></ul>
+  <h4>Gold</h4><ul><li><a href='#gold-dim-date'>dim_date</a></li><li><a href='#gold-dim-drug'>dim_drug</a></li><li><a href='#gold-dim-reaction'>dim_reaction</a></li><li><a href='#gold-dim-country'>dim_country</a></li><li><a href='#gold-dim-pharm-class'>dim_pharm_class</a></li><li><a href='#gold-bridge-drug-pharm-class'>bridge_drug_pharm_class</a></li><li><a href='#gold-fact-report'>fact_report</a></li><li><a href='#gold-fact-report-drug'>fact_report_drug</a></li><li><a href='#gold-fact-report-reaction'>fact_report_reaction</a></li><li><a href='#gold-fact-report-comedication'>fact_report_comedication</a></li><li><a href='#gold-dim-comedication'>dim_comedication</a></li><li><a href='#gold-agg-report-trend-monthly'>agg_report_trend_monthly</a></li><li><a href='#gold-agg-drug-summary'>agg_drug_summary</a></li><li><a href='#gold-agg-drug-reaction'>agg_drug_reaction</a></li></ul>
   <h4>Reference</h4>
   <ul><li><a href="#drug-identification">Drug identification</a></li><li><a href="#dq">Data quality</a></li><li><a href="#lookups">Code lookups</a></li><li><a href="#disclaimer">Disclaimer</a></li></ul>
 </nav>
@@ -67,9 +67,9 @@ footer { color:var(--muted); font-size:12px; margin-top:40px; }
   <div class="arrow">➜</div>
   <div class="box silverb"><h4>Silver · nb_fda_01_silver_load</h4><ul><li>adverse_event_report</li><li>adverse_event_drug</li><li>adverse_event_reaction</li><li>drug_pharm_class</li><li>load_log · dq_log</li></ul></div>
   <div class="arrow">➜</div>
-  <div class="box goldb"><h4>Gold · nb_fda_02_gold_build</h4><ul><li>dim_date · dim_drug · dim_reaction · dim_country · dim_pharm_class</li><li>bridge_drug_pharm_class</li><li>fact_report · fact_report_drug · fact_report_reaction</li><li>agg_* (4 tables)</li></ul></div>
+  <div class="box goldb"><h4>Gold · nb_fda_02_gold_build</h4><ul><li>dim_date · dim_drug · dim_reaction · dim_country · dim_pharm_class</li><li>bridge_drug_pharm_class</li>  <li>fact_report · fact_report_drug · fact_report_reaction</li><li>fact_report_comedication · dim_comedication</li><li>agg_* (4 tables)</li></ul></div>
   <div class="arrow">➜</div>
-  <div class="box cons"><h4>Consumers (future)</h4><ul><li>Direct Lake semantic model → Power BI</li><li>Fabric Data Agent</li><li>Rayfin app</li></ul></div>
+    <div class="box cons"><h4>Consumers</h4><ul><li>Direct Lake semantic model <b>FDA Adverse Events</b> → Power BI report</li><li>Fabric Data Agent (future)</li><li>Rayfin app (future)</li></ul></div>
 </div>
 <p style="font-size:13.5px">Orchestrated by pipeline <code>pl_fda_one_time_build</code> (Load Silver → Build Gold). One-time full load; JSON files act as Bronze, so there are no Bronze tables. All tables are Delta, unpartitioned, V-Ordered, with no array/struct/map columns (Direct Lake, SQL endpoint, Data Agent and Rayfin compatible).</p>
 <div class="info"><b>Row counts</b> are from a full load of all 92 quarter sets (21.05 M reports). Counts for tables that depend on the rule-based <code>drug_name</code> are set by the full build.</div>
@@ -98,6 +98,8 @@ footer { color:var(--muted); font-size:12px; margin-top:40px; }
 <tr><td>fact_report_drug</td><td>* → 1</td><td>dim_drug</td><td>drug_key</td></tr>
 <tr><td>fact_report_reaction</td><td>* → 1</td><td>fact_report</td><td>report_key</td></tr>
 <tr><td>fact_report_reaction</td><td>* → 1</td><td>dim_reaction</td><td>reaction_key</td></tr>
+<tr><td>fact_report_comedication</td><td>* → 1</td><td>fact_report</td><td>report_key</td></tr>
+<tr><td>fact_report_comedication</td><td>* → 1</td><td>dim_comedication</td><td>drug_key</td></tr>
 <tr><td>bridge_drug_pharm_class</td><td>* → 1</td><td>dim_drug / dim_pharm_class</td><td>drug_key / pharm_class_key</td></tr>
 <tr><td>agg_report_trend_monthly</td><td>* → 1</td><td>dim_date / dim_country</td><td>month_date_key / occur_country_key</td></tr>
 <tr><td>agg_drug_*</td><td>* → 1</td><td>dim_drug / dim_reaction</td><td>drug_key / reaction_key (names also included)</td></tr>
@@ -332,8 +334,8 @@ footer { color:var(--muted); font-size:12px; margin-top:40px; }
     <dt>Rows</dt><dd>25,442</dd>
   </dl>
   <table class="cols"><thead><tr><th>Column</th><th>Type</th><th>Description</th><th>Source / lineage</th></tr></thead>
-  <tbody><tr><td><code>reaction_key</code></td><td class='type'>bigint</td><td>Surrogate key.</td><td class='lin'><code>xxhash64(lower(reaction_pt))</code>; missing → 'unknown'</td></tr>
-<tr><td><code>reaction_pt</code></td><td class='type'>string</td><td>Preferred Term in its most common casing.</td><td class='lin'>silver.adverse_event_reaction.reaction_pt</td></tr></tbody></table>
+  <tbody><tr><td><code>reaction_key</code></td><td class='type'>bigint</td><td>Surrogate key.</td><td class='lin'><code>xxhash64(lower(cleaned reaction_pt))</code>; missing → 'unknown'. Cleaning (<code>^</code> → <code>'</code>, whitespace collapsed) merges duplicates such as <code>Albright^s disease</code> / <code>Albright's disease</code>.</td></tr>
+<tr><td><code>reaction_pt</code></td><td class='type'>string</td><td>Preferred Term in its most common casing, with apostrophes restored (e.g. <code>Non-Hodgkin's lymphoma</code>).</td><td class='lin'>silver.adverse_event_reaction.reaction_pt; <code>^</code> → <code>'</code>, trimmed</td></tr></tbody></table>
 </section>
 <section class="tbl" id="gold-dim-country">
   <h3>gold.dim_country</h3>
@@ -429,7 +431,40 @@ footer { color:var(--muted); font-size:12px; margin-top:40px; }
 <tr><td><code>route</code></td><td class='type'>string</td><td>Route of administration.</td><td class='lin'>silver drug</td></tr>
 <tr><td><code>action_taken</code></td><td class='type'>string</td><td>Action taken with the drug.</td><td class='lin'>silver drug</td></tr>
 <tr><td><code>rechallenge</code></td><td class='type'>string</td><td>Rechallenge result.</td><td class='lin'>silver drug</td></tr>
-<tr><td><code>drug_indication</code></td><td class='type'>string</td><td>Reported indication.</td><td class='lin'>silver drug</td></tr></tbody></table>
+<tr><td><code>drug_indication</code></td><td class='type'>string</td><td>Reported indication (reason for use), usually a MedDRA term. One casing per term; placeholders such as <i>Product used for unknown indication</i> are NULL.</td><td class='lin'>silver drug; cleaned: <code>^</code> → <code>'</code>, trimmed, spaces collapsed; <i>product used for unknown indication</i>, <i>drug use for unknown indication</i>, <i>ill-defined disorder</i> → NULL; most common casing per <code>lower(value)</code></td></tr></tbody></table>
+</section>
+<section class="tbl" id="gold-fact-report-comedication">
+  <h3>gold.fact_report_comedication</h3>
+  <dl class="meta">
+    <dt>Grain</dt><dd>One row per report × drug (same rows as fact_report_drug)</dd>
+    <dt>Purpose</dt><dd>Slim copy of fact_report_drug used by the semantic model's <b>Co-medication</b> role, so "the drug analyzed" and "the other drugs on the same report" can be filtered independently. Direct Lake can't map two model tables to one Delta table, so this is a separate table.</dd>
+    <dt>Upstream</dt><dd>gold.fact_report_drug (after indication cleanup)</dd>
+    <dt>Keys</dt><dd>report_key → fact_report; drug_key → dim_comedication</dd>
+    <dt>Layout</dt><dd>Not partitioned. Z-order: report_key. V-Order.</dd>
+    <dt>Rows</dt><dd>78,346,459 (equals fact_report_drug)</dd>
+  </dl>
+  <table class="cols"><thead><tr><th>Column</th><th>Type</th><th>Description</th><th>Source / lineage</th></tr></thead>
+  <tbody><tr><td><code>report_key</code></td><td class='type'>bigint</td><td>→ fact_report.</td><td class='lin'>fact_report_drug.report_key</td></tr>
+<tr><td><code>drug_key</code></td><td class='type'>bigint</td><td>→ dim_comedication (same values as dim_drug).</td><td class='lin'>fact_report_drug.drug_key</td></tr>
+<tr><td><code>drug_role</code></td><td class='type'>string</td><td>Suspect, Concomitant, Interacting, Unknown.</td><td class='lin'>fact_report_drug.drug_role</td></tr>
+<tr><td><code>drug_indication</code></td><td class='type'>string</td><td>Cleaned indication of the other drug. A stand-in for the patient's other conditions (comorbidities).</td><td class='lin'>fact_report_drug.drug_indication</td></tr></tbody></table>
+</section>
+<section class="tbl" id="gold-dim-comedication">
+  <h3>gold.dim_comedication</h3>
+  <dl class="meta">
+    <dt>Grain</dt><dd>One row per drug_name (same rows as dim_drug)</dd>
+    <dt>Purpose</dt><dd>Role-playing copy of dim_drug for the semantic model's <b>Co-medication</b> table (other drugs on the same report).</dd>
+    <dt>Upstream</dt><dd>gold.dim_drug</dd>
+    <dt>Keys</dt><dd>drug_key</dd>
+    <dt>Layout</dt><dd>Not partitioned. V-Order.</dd>
+    <dt>Rows</dt><dd>Equals dim_drug</dd>
+  </dl>
+  <table class="cols"><thead><tr><th>Column</th><th>Type</th><th>Description</th><th>Source / lineage</th></tr></thead>
+  <tbody><tr><td><code>drug_key</code></td><td class='type'>bigint</td><td>Surrogate key.</td><td class='lin'>dim_drug.drug_key</td></tr>
+<tr><td><code>drug_name</code></td><td class='type'>string</td><td>Rule-based drug name.</td><td class='lin'>dim_drug.drug_name</td></tr>
+<tr><td><code>brand_names</code></td><td class='type'>string</td><td>Up to 10 openFDA brand names.</td><td class='lin'>dim_drug.brand_names</td></tr>
+<tr><td><code>pharm_class_epc</code></td><td class='type'>string</td><td>Most frequent established pharmacologic class.</td><td class='lin'>dim_drug.pharm_class_epc</td></tr>
+<tr><td><code>is_unknown</code></td><td class='type'>boolean</td><td>True for the <code>UNKNOWN</code> drug.</td><td class='lin'>dim_drug.is_unknown</td></tr></tbody></table>
 </section>
 <section class="tbl" id="gold-fact-report-reaction">
   <h3>gold.fact_report_reaction</h3>
@@ -443,7 +478,7 @@ footer { color:var(--muted); font-size:12px; margin-top:40px; }
   </dl>
   <table class="cols"><thead><tr><th>Column</th><th>Type</th><th>Description</th><th>Source / lineage</th></tr></thead>
   <tbody><tr><td><code>report_key</code></td><td class='type'>bigint</td><td>→ fact_report.</td><td class='lin'><code>xxhash64(safetyreport_id)</code></td></tr>
-<tr><td><code>reaction_key</code></td><td class='type'>bigint</td><td>→ dim_reaction.</td><td class='lin'><code>xxhash64(lower(reaction_pt))</code></td></tr>
+<tr><td><code>reaction_key</code></td><td class='type'>bigint</td><td>→ dim_reaction.</td><td class='lin'><code>xxhash64(lower(cleaned reaction_pt))</code></td></tr>
 <tr><td><code>reaction_seq</code></td><td class='type'>int</td><td>Reaction position on the report.</td><td class='lin'>silver reaction</td></tr>
 <tr><td><code>reaction_outcome</code></td><td class='type'>string</td><td>Reaction outcome.</td><td class='lin'>silver reaction</td></tr>
 <tr><td><code>is_fatal_outcome</code></td><td class='type'>boolean</td><td>Outcome was fatal.</td><td class='lin'>silver reaction</td></tr></tbody></table>
@@ -488,7 +523,7 @@ footer { color:var(--muted); font-size:12px; margin-top:40px; }
 <tr><td><code>female_reports, male_reports</code></td><td class='type'>bigint</td><td>Reports by patient sex.</td><td class='lin'>fact_report.patient_sex</td></tr>
 <tr><td><code>age_0_17_reports, age_18_44_reports, age_45_64_reports, age_65_74_reports, age_75_plus_reports, age_unknown_reports</code></td><td class='type'>bigint</td><td>Reports by age group.</td><td class='lin'>fact_report.age_group</td></tr>
 <tr><td><code>first_receive_date, last_receive_date</code></td><td class='type'>date</td><td>Earliest and latest receive dates.</td><td class='lin'>fact_report.receive_date</td></tr>
-<tr><td><code>top_indication</code></td><td class='type'>string</td><td>Most frequent reported indication, excluding 'Product used for unknown indication'.</td><td class='lin'>fact_report_drug.drug_indication</td></tr>
+<tr><td><code>top_indication</code></td><td class='type'>string</td><td>Most frequent reported indication (cleaned; placeholders excluded).</td><td class='lin'>fact_report_drug.drug_indication</td></tr>
 <tr><td><code>serious_pct</code></td><td class='type'>double</td><td>serious_reports / reports (0–1, 4 decimals).</td><td class='lin'>Derived</td></tr></tbody></table>
 </section>
 <section class="tbl" id="gold-agg-drug-reaction">
@@ -509,31 +544,6 @@ footer { color:var(--muted); font-size:12px; margin-top:40px; }
 <tr><td><code>serious_reports, death_reports</code></td><td class='type'>bigint</td><td>Of those, serious / death reports.</td><td class='lin'>fact_report flags</td></tr>
 <tr><td><code>fatal_outcome_reports</code></td><td class='type'>bigint</td><td>Of those, reports where this reaction was fatal.</td><td class='lin'>fact_report_reaction.is_fatal_outcome</td></tr>
 <tr><td><code>rank_in_drug</code></td><td class='type'>int</td><td>Rank of the reaction by reports within the drug and period.</td><td class='lin'>row_number</td></tr></tbody></table>
-</section>
-<section class="tbl" id="gold-agg-drug-reaction-signal">
-  <h3>gold.agg_drug_reaction_signal</h3>
-  <dl class="meta">
-    <dt>Grain</dt><dd>Suspect drug × reaction × period, where a ≥ 3</dd>
-    <dt>Purpose</dt><dd>Disproportionality signals (hypothesis-generating only). Universe: reports with at least one identified (non-UNKNOWN) suspect drug and one reaction, per period. Excludes the <code>UNKNOWN</code> drug.</dd>
-    <dt>Upstream</dt><dd>gold.fact_report, gold.fact_report_drug, gold.fact_report_reaction, gold.dim_drug, gold.dim_reaction</dd>
-    <dt>Keys</dt><dd>drug_key + reaction_key + period</dd>
-    <dt>Layout</dt><dd>Not partitioned. Z-order: drug_name, reaction_pt. V-Order.</dd>
-    <dt>Rows</dt><dd>Set by the full build (depends on drug_name)</dd>
-  </dl>
-  <table class="cols"><thead><tr><th>Column</th><th>Type</th><th>Description</th><th>Source / lineage</th></tr></thead>
-  <tbody><tr><td><code>drug_key, drug_name</code></td><td class='type'>bigint, string</td><td>Suspect drug.</td><td class='lin'>dim_drug</td></tr>
-<tr><td><code>reaction_key, reaction_pt</code></td><td class='type'>bigint, string</td><td>Reaction.</td><td class='lin'>dim_reaction</td></tr>
-<tr><td><code>period</code></td><td class='type'>string</td><td>all_time or last_3_years.</td><td class='lin'>Derived</td></tr>
-<tr><td><code>a</code></td><td class='type'>bigint</td><td>Reports with the drug and the reaction.</td><td class='lin'>2×2 table</td></tr>
-<tr><td><code>b</code></td><td class='type'>bigint</td><td>Reports with the drug, without the reaction.</td><td class='lin'>drug_reports − a</td></tr>
-<tr><td><code>c</code></td><td class='type'>bigint</td><td>Reports with the reaction, without the drug.</td><td class='lin'>reaction_reports − a</td></tr>
-<tr><td><code>d</code></td><td class='type'>bigint</td><td>Reports with neither.</td><td class='lin'>n_total − a − b − c</td></tr>
-<tr><td><code>n_total</code></td><td class='type'>bigint</td><td>Reports in the universe for the period.</td><td class='lin'>count</td></tr>
-<tr><td><code>drug_reports, reaction_reports</code></td><td class='type'>bigint</td><td>Reports with the drug / with the reaction.</td><td class='lin'>count</td></tr>
-<tr><td><code>prr, prr_lower_95, prr_upper_95</code></td><td class='type'>double</td><td>Proportional reporting ratio with 95% CI.</td><td class='lin'>(a/(a+b)) / (c/(c+d))</td></tr>
-<tr><td><code>ror, ror_lower_95, ror_upper_95</code></td><td class='type'>double</td><td>Reporting odds ratio with 95% CI.</td><td class='lin'>(a·d) / (b·c)</td></tr>
-<tr><td><code>chi_square</code></td><td class='type'>double</td><td>Chi-square with Yates correction.</td><td class='lin'>Derived</td></tr>
-<tr><td><code>signal_flag</code></td><td class='type'>boolean</td><td>Evans criteria: PRR ≥ 2, chi-square ≥ 4, a ≥ 3.</td><td class='lin'>Derived</td></tr></tbody></table>
 </section>
 
 <h2 id="drug-identification">Drug identification (<code>drug_name</code>)</h2>
@@ -565,7 +575,7 @@ footer { color:var(--muted); font-size:12px; margin-top:40px; }
 <tr><td>6</td><td>Drop placeholder ingredients: text that starts with UNKNOWN or UNSPECIFIED, or consists only of generic words (DRUG, MEDICATION, INGREDIENT, PRODUCT, OTHER, NOT SPECIFIED, NO … NAME, NOS, …)</td><td><code>UNSPECIFIED INGREDIENT</code>, <code>NO DRUG NAME</code> → nothing; <code>ASPIRIN / UNKNOWN DRUG</code> → <code>ASPIRIN</code></td></tr>
 <tr><td>7</td><td>Sort ingredients, remove duplicates, join with <code> / </code></td><td>→ <code>HYDROCHLOROTHIAZIDE / LOSARTAN</code></td></tr>
 </tbody></table>
-<p style="font-size:13.5px">If nothing is left, the next source in step A is tried. If no source gives a name, <code>drug_name</code> is <code>UNKNOWN</code> (<code>drug_name_source</code> = none). <code>UNKNOWN</code> stays in the facts and <code>dim_drug</code> (<code>is_unknown</code> = true) but is excluded from <code>agg_drug_summary</code>, <code>agg_drug_reaction</code>, and <code>agg_drug_reaction_signal</code>.</p>
+<p style="font-size:13.5px">If nothing is left, the next source in step A is tried. If no source gives a name, <code>drug_name</code> is <code>UNKNOWN</code> (<code>drug_name_source</code> = none). <code>UNKNOWN</code> stays in the facts and <code>dim_drug</code> (<code>is_unknown</code> = true) but is excluded from <code>agg_drug_summary</code> and <code>agg_drug_reaction</code>.</p>
 <div class="note"><b>Known gaps:</b> brand names typed by reporters (<code>HUMIRA</code>) and misspellings stay separate; salt words not on the list (BISULFATE, TARTRATE…) still split; dose-form words without a number remain (<code>LOSARTAN POT TAB</code>); a strength before the name (<code>81 MG ASPIRIN</code>) or a drug only in parentheses (<code>476 (MESALAZINE)</code>) loses the name; vague class phrases (<code>DRUG USED IN DIABETES</code>) are kept; biosimilars stay distinct (<code>INFLIXIMAB-DYYB</code>); openFDA lists that mix products can pick an imperfect generic when no substance is reported; no RxNorm vocabulary is used (<code>rxcui_all</code> and <code>unii_all</code> are kept for later).</div>
 
 <h2 id="dq">Data quality &amp; validation</h2>
@@ -577,15 +587,16 @@ footer { color:var(--muted); font-size:12px; margin-top:40px; }
 <tr><td>Unknown code value</td><td>Set to Unknown</td><td>unknown_*_code</td></tr>
 <tr><td>Blank or placeholder text (UNK, N/A, NULL, …)</td><td>Set to NULL</td><td>–</td></tr>
 <tr><td>Field not matching the schema in a file</td><td>Field set to NULL; file counted</td><td>corrupt_files</td></tr>
+<tr><td>Gold term cleanup (<code>fact_report_drug.drug_indication</code>, <code>dim_reaction.reaction_pt</code>)</td><td><code>^</code> → apostrophe; indication placeholders (<i>product used for unknown indication</i>, <i>drug use for unknown indication</i>, <i>ill-defined disorder</i>) → NULL; one casing per indication</td><td>– (Gold)</td></tr>
 </tbody></table>
-<p style="font-size:13.5px"><b>Validation gates:</b> reports match <code>meta.results.total</code> per quarter; one row per safetyreport_id after finalize; no child rows without a parent; every report has <code>_source_file</code>; Gold totals reconcile with Silver; Gold keys unique; no orphan drug/reaction keys; <code>UNKNOWN</code> absent from drug-level aggregates.</p>
+<p style="font-size:13.5px"><b>Validation gates:</b> reports match <code>meta.results.total</code> per quarter; one row per safetyreport_id after finalize; no child rows without a parent; every report has <code>_source_file</code>; Gold totals reconcile with Silver; Gold keys unique; no orphan drug/reaction keys; <code>UNKNOWN</code> absent from drug-level aggregates; no <code>^</code> or indication placeholders in Gold; co-medication tables match their sources (row counts, unique keys, no orphan keys).</p>
 
 <h2 id="lookups">Code lookups</h2>
 <div class="lkgrid"><div class='lk'><h4>report_type ← reporttype</h4><table><tbody><tr><td><code>1</code></td><td>Spontaneous</td></tr><tr><td><code>2</code></td><td>Report from study</td></tr><tr><td><code>3</code></td><td>Other</td></tr><tr><td><code>4</code></td><td>Not available to sender</td></tr></tbody></table></div><div class='lk'><h4>reporter_qualification ← primarysource.qualification</h4><table><tbody><tr><td><code>1</code></td><td>Physician</td></tr><tr><td><code>2</code></td><td>Pharmacist</td></tr><tr><td><code>3</code></td><td>Other health professional</td></tr><tr><td><code>4</code></td><td>Lawyer</td></tr><tr><td><code>5</code></td><td>Consumer or non-health professional</td></tr></tbody></table></div><div class='lk'><h4>patient_sex ← patientsex</h4><table><tbody><tr><td><code>0</code></td><td>Unknown</td></tr><tr><td><code>1</code></td><td>Male</td></tr><tr><td><code>2</code></td><td>Female</td></tr></tbody></table></div><div class='lk'><h4>patientonsetageunit → years</h4><table><tbody><tr><td><code>800</code></td><td>Decade (×10)</td></tr><tr><td><code>801</code></td><td>Year</td></tr><tr><td><code>802</code></td><td>Month (÷12)</td></tr><tr><td><code>803</code></td><td>Week</td></tr><tr><td><code>804</code></td><td>Day</td></tr><tr><td><code>805</code></td><td>Hour</td></tr></tbody></table></div><div class='lk'><h4>drug_role ← drugcharacterization</h4><table><tbody><tr><td><code>1</code></td><td>Suspect</td></tr><tr><td><code>2</code></td><td>Concomitant</td></tr><tr><td><code>3</code></td><td>Interacting</td></tr></tbody></table></div><div class='lk'><h4>action_taken ← actiondrug</h4><table><tbody><tr><td><code>1</code></td><td>Drug withdrawn</td></tr><tr><td><code>2</code></td><td>Dose reduced</td></tr><tr><td><code>3</code></td><td>Dose increased</td></tr><tr><td><code>4</code></td><td>Dose not changed</td></tr><tr><td><code>5</code></td><td>Unknown</td></tr><tr><td><code>6</code></td><td>Not applicable</td></tr></tbody></table></div><div class='lk'><h4>rechallenge ← drugrecurreadministration</h4><table><tbody><tr><td><code>1</code></td><td>Yes - reaction recurred</td></tr><tr><td><code>2</code></td><td>No - reaction did not recur</td></tr><tr><td><code>3</code></td><td>Unknown</td></tr></tbody></table></div><div class='lk'><h4>reaction_outcome ← reactionoutcome</h4><table><tbody><tr><td><code>1</code></td><td>Recovered/resolved</td></tr><tr><td><code>2</code></td><td>Recovering/resolving</td></tr><tr><td><code>3</code></td><td>Not recovered/not resolved</td></tr><tr><td><code>4</code></td><td>Recovered with sequelae</td></tr><tr><td><code>5</code></td><td>Fatal</td></tr><tr><td><code>6</code></td><td>Unknown</td></tr></tbody></table></div><div class='lk'><h4>drugtreatmentdurationunit → days</h4><table><tbody><tr><td><code>801</code></td><td>Year</td></tr><tr><td><code>802</code></td><td>Month</td></tr><tr><td><code>803</code></td><td>Week</td></tr><tr><td><code>804</code></td><td>Day</td></tr><tr><td><code>805</code></td><td>Hour</td></tr><tr><td><code>806</code></td><td>Minute</td></tr></tbody></table></div><div class='lk'><h4>route ← drugadministrationroute</h4><table><tbody><tr><td><code>001–067</code></td><td>67 E2B routes, e.g. 048 Oral, 058 Subcutaneous, 042 Intravenous (not otherwise specified), 065 Unknown</td></tr></tbody></table></div></div>
 
 <h2 id="disclaimer">Disclaimer</h2>
-<div class="note"><p><b>About this data.</b> FAERS adverse event reports are voluntarily submitted and are not validated. They can't establish that a drug caused a reaction, and report counts can't be used to estimate how often a reaction occurs. A report can list several drugs and several reactions, and reactions aren't linked to a specific drug. Disproportionality signals (PRR and ROR) only suggest hypotheses. Cases reported to FDA by more than one party, under different report IDs, aren't de-duplicated. Don't rely on these data to make decisions about medical care.</p>
-<p><b>Drug identification.</b> FAERS has no standardized drug identifier. Each reported drug is named by simple rules: the openFDA generic name that matches the reported active substance, otherwise the shortest openFDA generic name; if openFDA has no match, the reported active substance, otherwise the reported product name; then parenthetical text, strengths, qualifiers such as NOS, and common salt words are removed, and combination products are written as alphabetically sorted ingredients. Placeholder entries such as UNSPECIFIED INGREDIENT or UNKNOWN DRUG are grouped as UNKNOWN, which is excluded from drug-level summaries and signals. No authoritative drug vocabulary such as RxNorm is used. Misspellings, brand names entered as free text, and uncommon entries may appear as separate drugs, so drug-level counts and signals are approximate and intended for demonstration only.</p></div>
+<div class="note"><p><b>About this data.</b> FAERS adverse event reports are voluntarily submitted and are not validated. They can't establish that a drug caused a reaction, and report counts can't be used to estimate how often a reaction occurs. A report can list several drugs and several reactions, and reactions aren't linked to a specific drug. Cases reported to FDA by more than one party, under different report IDs, aren't de-duplicated. Don't rely on these data to make decisions about medical care.</p>
+<p><b>Drug identification.</b> FAERS has no standardized drug identifier. Each reported drug is named by simple rules: the openFDA generic name that matches the reported active substance, otherwise the shortest openFDA generic name; if openFDA has no match, the reported active substance, otherwise the reported product name; then parenthetical text, strengths, qualifiers such as NOS, and common salt words are removed, and combination products are written as alphabetically sorted ingredients. Placeholder entries such as UNSPECIFIED INGREDIENT or UNKNOWN DRUG are grouped as UNKNOWN, which is excluded from drug-level summaries. No authoritative drug vocabulary such as RxNorm is used. Misspellings, brand names entered as free text, and uncommon entries may appear as separate drugs, so drug-level counts are approximate and intended for demonstration only.</p></div>
 
 <footer>Source: openFDA Drug Adverse Event bulk downloads (<a href="https://open.fda.gov/apis/drug/event/">open.fda.gov/apis/drug/event</a>; field definitions <a href="https://open.fda.gov/fields/drugevent.yaml">drugevent.yaml</a>). See <a href="medallion-architecture-plan.md">medallion-architecture-plan.md</a> for the full design.</footer>
 </main>

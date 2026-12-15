@@ -4,12 +4,15 @@ This sample builds a medallion lakehouse over the openFDA Drug Adverse Event (FA
 
 - **Plan and run guide:** [medallion-architecture-plan.md](./medallion-architecture-plan.md)
 - **Installer design:** [installation-plan.md](./installation-plan.md)
+- **Semantic model plan:** [semantic-model-plan.md](./semantic-model-plan.md) designs the Direct Lake model for the Power BI report, Data Agent and Rayfin app
 - **Data dictionary and lineage:** [data-dictionary.html](./data-dictionary.html) lists every Silver and Gold table and column, with its source JSON field or derivation
 - **Notebooks and pipeline**, in the [workspace/](./workspace) folder. It uses the Fabric Git integration layout (one `<name>.<Type>` folder per item, exported with the Fabric CLI):
   - [nb_fda_00_download_dataset.Notebook](./workspace/nb_fda_00_download_dataset.Notebook): downloads and unzips the openFDA bulk files on the Spark executors (pipeline step 1)
   - [nb_fda_01_silver_load.Notebook](./workspace/nb_fda_01_silver_load.Notebook): loads the JSON files into Silver
   - [nb_fda_02_gold_build.Notebook](./workspace/nb_fda_02_gold_build.Notebook): builds Gold from Silver
-  - [pl_fda_one_time_build.DataPipeline](./workspace/pl_fda_one_time_build.DataPipeline): runs Download Dataset → Load Silver → Build Gold
+  - [nb_fda_03_install_semantic_model_report.Notebook](./workspace/nb_fda_03_install_semantic_model_report.Notebook): installs or updates the semantic model and report, and refreshes the model (pipeline step 4)
+  - [pl_fda_one_time_build.DataPipeline](./workspace/pl_fda_one_time_build.DataPipeline): runs Download Dataset → Load Silver → Build Gold → Install Semantic Model and Report
+  - [FDA Adverse Events.SemanticModel](./workspace/FDA%20Adverse%20Events.SemanticModel) (TMDL) and [FDA Adverse Events.Report](./workspace/FDA%20Adverse%20Events.Report) (PBIR): the Direct Lake model and Power BI report. Open [FDA Adverse Events.pbip](./workspace/FDA%20Adverse%20Events.pbip) in Power BI Desktop to edit them
 - **Installer:** [nb_fda_install.ipynb](./nb_fda_install.ipynb) installs everything in the `workspace/` folder, as listed in [install-manifest.json](./install-manifest.json) (see Quick install below)
 - **Source data:** [openFDA downloads](https://open.fda.gov/data/downloads/) · [Drug adverse event API](https://open.fda.gov/apis/drug/event/)
 
@@ -26,8 +29,8 @@ This sample builds a medallion lakehouse over the openFDA Drug Adverse Event (FA
 
 The installer:
 - creates the `fda_adverse_events_lakehouse` lakehouse;
-- installs the three notebooks and the pipeline from this repository;
-- starts the pipeline, then finishes without waiting for it.
+- installs the four notebooks and the pipeline from this repository;
+- starts the pipeline, then finishes without waiting for it. The pipeline's last step installs the **FDA Adverse Events** semantic model and report.
 
 Follow the pipeline in its **Run history** or in the **Monitoring hub**. The full dataset can take an hour or more. For a quick demo, set `p_quarters` in the parameters cell to a few quarters (for example `2025q1,2025q2`). Use `p_github_branch` to install from another branch. Running the installer again updates the items and does not start a second pipeline run while one is in progress.
 

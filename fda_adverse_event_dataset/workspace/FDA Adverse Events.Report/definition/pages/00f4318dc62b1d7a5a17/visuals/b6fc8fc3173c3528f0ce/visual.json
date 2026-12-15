@@ -1,0 +1,252 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.9.0/schema.json",
+  "name": "b6fc8fc3173c3528f0ce",
+  "position": {
+    "x": 16,
+    "y": 166,
+    "z": 5000,
+    "height": 330,
+    "width": 1248,
+    "tabOrder": 5000
+  },
+  "visual": {
+    "visualType": "tableEx",
+    "query": {
+      "queryState": {
+        "Values": {
+          "projections": [
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "Safety Report"
+                    }
+                  },
+                  "Property": "Safety Report ID"
+                }
+              },
+              "queryRef": "Safety Report.Safety Report ID",
+              "nativeQueryRef": "Safety Report ID"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "Date"
+                    }
+                  },
+                  "Property": "Date"
+                }
+              },
+              "queryRef": "Date.Date",
+              "nativeQueryRef": "Date"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "Safety Report"
+                    }
+                  },
+                  "Property": "Report Type"
+                }
+              },
+              "queryRef": "Safety Report.Report Type",
+              "nativeQueryRef": "Report Type"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "Safety Report"
+                    }
+                  },
+                  "Property": "Reporter Qualification"
+                }
+              },
+              "queryRef": "Safety Report.Reporter Qualification",
+              "nativeQueryRef": "Reporter Qualification"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "Safety Report"
+                    }
+                  },
+                  "Property": "Patient Sex"
+                }
+              },
+              "queryRef": "Safety Report.Patient Sex",
+              "nativeQueryRef": "Patient Sex"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "Safety Report"
+                    }
+                  },
+                  "Property": "Age Group"
+                }
+              },
+              "queryRef": "Safety Report.Age Group",
+              "nativeQueryRef": "Age Group"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "Safety Report"
+                    }
+                  },
+                  "Property": "Is Serious"
+                }
+              },
+              "queryRef": "Safety Report.Is Serious",
+              "nativeQueryRef": "Is Serious"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "Safety Report"
+                    }
+                  },
+                  "Property": "Is Death"
+                }
+              },
+              "queryRef": "Safety Report.Is Death",
+              "nativeQueryRef": "Is Death"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "Safety Report"
+                    }
+                  },
+                  "Property": "Is Hospitalization"
+                }
+              },
+              "queryRef": "Safety Report.Is Hospitalization",
+              "nativeQueryRef": "Is Hospitalization"
+            },
+            {
+              "field": {
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "Safety Report"
+                    }
+                  },
+                  "Property": "Reports"
+                }
+              },
+              "queryRef": "Safety Report.Reports",
+              "nativeQueryRef": "Reports"
+            }
+          ]
+        }
+      },
+      "sortDefinition": {
+        "sort": [
+          {
+            "field": {
+              "Column": {
+                "Expression": {
+                  "SourceRef": {
+                    "Entity": "Date"
+                  }
+                },
+                "Property": "Date"
+              }
+            },
+            "direction": "Descending"
+          }
+        ],
+        "isDefaultSort": false
+      }
+    },
+    "objects": {
+      "columnHeaders": [
+        {
+          "properties": {
+            "columnAdjustment": {
+              "expr": {
+                "Literal": {
+                  "Value": "'growToFit'"
+                }
+              }
+            },
+            "autoSizeColumnWidth": {
+              "expr": {
+                "Literal": {
+                  "Value": "true"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "visualContainerObjects": {
+      "title": [
+        {
+          "properties": {
+            "show": {
+              "expr": {
+                "Literal": {
+                  "Value": "true"
+                }
+              }
+            },
+            "text": {
+              "expr": {
+                "Literal": {
+                  "Value": "'Reports (newest first)'"
+                }
+              }
+            },
+            "fontSize": {
+              "expr": {
+                "Literal": {
+                  "Value": "12D"
+                }
+              }
+            },
+            "bold": {
+              "expr": {
+                "Literal": {
+                  "Value": "true"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "subTitle": [
+        {
+          "properties": {
+            "show": {
+              "expr": {
+                "Literal": {
+                  "Value": "false"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

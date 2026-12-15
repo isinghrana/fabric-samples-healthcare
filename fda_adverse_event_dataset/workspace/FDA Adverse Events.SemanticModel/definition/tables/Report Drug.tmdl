@@ -1,0 +1,59 @@
+/// One row per drug listed on a report. Drug Role shows whether the drug was a suspect or a co-medication. Indication is the reported reason for use.
+table 'Report Drug'
+
+	column 'Report Key'
+		dataType: int64
+		isHidden
+		isAvailableInMdx: false
+		summarizeBy: none
+		sourceColumn: report_key
+
+	column 'Drug Key'
+		dataType: int64
+		isHidden
+		isAvailableInMdx: false
+		summarizeBy: none
+		sourceColumn: drug_key
+
+	/// Suspect, Concomitant, Interacting, or Unknown.
+	column 'Drug Role'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: drug_role
+
+	/// True when the reporter suspected this drug of causing the event.
+	column 'Is Suspect'
+		dataType: boolean
+		summarizeBy: none
+		sourceColumn: is_suspect
+
+	/// Route of administration, e.g. Oral or Subcutaneous.
+	column Route
+		dataType: string
+		summarizeBy: none
+		sourceColumn: route
+
+	/// Action taken with the drug: Drug withdrawn, Dose reduced, Dose increased, Dose not changed, Unknown, Not applicable.
+	column 'Action Taken'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: action_taken
+
+	/// Whether the reaction recurred when the drug was restarted.
+	column Rechallenge
+		dataType: string
+		summarizeBy: none
+		sourceColumn: rechallenge
+
+	/// Reported reason for using this drug (condition or diagnosis), usually a MedDRA term. Present on about 44% of rows.
+	column Indication
+		dataType: string
+		summarizeBy: none
+		sourceColumn: drug_indication
+
+	partition 'Report Drug' = entity
+		mode: directLake
+		source
+			entityName: fact_report_drug
+			schemaName: gold
+			expressionSource: 'DirectLake - fda_adverse_events_lakehouse'

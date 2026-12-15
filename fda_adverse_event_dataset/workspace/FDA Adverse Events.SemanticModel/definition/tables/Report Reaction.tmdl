@@ -1,0 +1,45 @@
+/// One row per reaction (adverse event) on a report. Reactions are linked to the report, not to a specific drug.
+table 'Report Reaction'
+
+	/// Of the drug's suspect reports in the current context (year, sex, age group), the share that list this reaction. Use to compare drugs or groups fairly.
+	measure 'Reaction Share %' = ```
+			DIVIDE (
+			    [Suspect Drug Reports],
+			    CALCULATE ( [Suspect Drug Reports], REMOVEFILTERS ( 'Reaction' ) )
+			)
+			```
+		formatString: 0.0%
+		displayFolder: Comparison
+
+	column 'Report Key'
+		dataType: int64
+		isHidden
+		isAvailableInMdx: false
+		summarizeBy: none
+		sourceColumn: report_key
+
+	column 'Reaction Key'
+		dataType: int64
+		isHidden
+		isAvailableInMdx: false
+		summarizeBy: none
+		sourceColumn: reaction_key
+
+	/// Recovered/resolved, Recovering/resolving, Not recovered/not resolved, Recovered with sequelae, Fatal, or Unknown.
+	column 'Reaction Outcome'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: reaction_outcome
+
+	/// True when this reaction's outcome was fatal.
+	column 'Is Fatal Outcome'
+		dataType: boolean
+		summarizeBy: none
+		sourceColumn: is_fatal_outcome
+
+	partition 'Report Reaction' = entity
+		mode: directLake
+		source
+			entityName: fact_report_reaction
+			schemaName: gold
+			expressionSource: 'DirectLake - fda_adverse_events_lakehouse'

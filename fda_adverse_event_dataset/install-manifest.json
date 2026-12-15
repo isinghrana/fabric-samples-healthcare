@@ -18,7 +18,28 @@
       "name": "nb_fda_02_gold_build",
       "folder": "nb_fda_02_gold_build.Notebook",
       "sourceItemId": "4cdbb612-6ab7-4b60-8eb9-c840af265592",
-      "description": "Builds the Gold star schema, insight tables and disproportionality signals from Silver"
+      "description": "Builds the Gold star schema and insight tables from Silver"
+    },
+    {
+      "name": "nb_fda_03_install_semantic_model_report",
+      "folder": "nb_fda_03_install_semantic_model_report.Notebook",
+      "sourceItemId": "b7cdd6f6-9ec3-4d08-8038-acabe13d1053",
+      "description": "Installs the FDA Adverse Events Direct Lake semantic model and Power BI report, refreshes the model, and binds the report to it"
+    }
+  ],
+  "semanticModels": [
+    {
+      "name": "FDA Adverse Events",
+      "folder": "FDA Adverse Events.SemanticModel",
+      "description": "Direct Lake model over the FAERS Gold star schema for the Power BI report, Data Agent and Rayfin app"
+    }
+  ],
+  "reports": [
+    {
+      "name": "FDA Adverse Events",
+      "folder": "FDA Adverse Events.Report",
+      "semanticModel": "FDA Adverse Events",
+      "description": "FAERS adverse event reporting: overview and trends, drug safety profile, drug comparison, about the data, plus reaction and report-detail drill-through pages"
     }
   ],
   "pipelines": [
@@ -26,7 +47,7 @@
       "name": "pl_fda_one_time_build",
       "folder": "pl_fda_one_time_build.DataPipeline",
       "sourceItemId": "cd59c95e-5dac-4d6c-aa43-95be2aa87ae0",
-      "description": "Download Dataset -> Load Silver -> Build Gold"
+      "description": "Download Dataset -> Load Silver -> Build Gold -> Install Semantic Model and Report"
     }
   ],
   "runPipeline": "pl_fda_one_time_build"

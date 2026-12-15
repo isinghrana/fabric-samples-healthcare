@@ -26,7 +26,10 @@ Running the installer again is safe: existing items are updated instead of dupli
 | `nb_fda_00_download_dataset` | Notebook | `workspace/nb_fda_00_download_dataset.Notebook/notebook-content.py` | Default lakehouse set to the new lakehouse |
 | `nb_fda_01_silver_load` | Notebook | `workspace/nb_fda_01_silver_load.Notebook/notebook-content.py` | Default lakehouse set to the new lakehouse |
 | `nb_fda_02_gold_build` | Notebook | `workspace/nb_fda_02_gold_build.Notebook/notebook-content.py` | Default lakehouse set to the new lakehouse |
-| `pl_fda_one_time_build` | Data pipeline | `workspace/pl_fda_one_time_build.DataPipeline/pipeline-content.json` | Download → Load Silver → Build Gold, with its activities pointed at the installed notebooks |
+| `nb_fda_03_install_semantic_model_report` | Notebook | `workspace/nb_fda_03_install_semantic_model_report.Notebook/notebook-content.py` | Default lakehouse set to the new lakehouse. Runs as the pipeline's last step |
+| `pl_fda_one_time_build` | Data pipeline | `workspace/pl_fda_one_time_build.DataPipeline/pipeline-content.json` | Download → Load Silver → Build Gold → Install Semantic Model and Report, with its activities pointed at the installed notebooks |
+| `FDA Adverse Events` | Semantic model (Direct Lake) | `workspace/FDA Adverse Events.SemanticModel/` (TMDL) | Installed by `nb_fda_03_install_semantic_model_report` after Gold is built, with its OneLake connection pointed at the new lakehouse, then refreshed |
+| `FDA Adverse Events` | Report | `workspace/FDA Adverse Events.Report/` (PBIR) | Installed by `nb_fda_03_install_semantic_model_report` and bound to the semantic model by ID |
 
 Source paths are relative to `fda_adverse_event_dataset/`. The `workspace/` folder uses the Fabric Git integration layout: one `<name>.<Type>` folder per item with a `.platform` file and the item's content file, exported from the development workspace with the Fabric CLI (§5.3).
 

@@ -28,18 +28,20 @@
 # | `gold.fact_report` | One row per report |
 # | `gold.fact_report_drug` | One row per report × drug |
 # | `gold.fact_report_reaction` | One row per report × reaction |
+# | `gold.fact_report_comedication`, `gold.dim_comedication` | Slim copies of `fact_report_drug` and `dim_drug` for the semantic model's Co-medication role |
 # | `gold.agg_report_trend_monthly` | Month × country × report type × reporter qualification |
 # | `gold.agg_drug_summary` | Suspect drug × period |
 # | `gold.agg_drug_reaction` | Suspect drug × reaction × period (reports ≥ `p_min_cases`) |
-# | `gold.agg_drug_reaction_signal` | Disproportionality metrics: PRR, ROR, chi-square and an Evans signal flag |
 # 
 # **Design notes**
 # - `dim_drug` has one row per rule-based `drug_name` from Silver (plan §3.5). Manufacturer and RxCUI columns are not included.
 # - The dataset disclaimer is documented in the plan (§8), not stored as a table.
 # - Surrogate keys are deterministic `xxhash64` values of the natural key, so facts get their keys without joining to dimensions.
 # - Drugs and reactions connect only through the report. FAERS does not link a specific drug to a specific reaction.
+# - Reaction terms and drug indications are cleaned: `^` (a source encoding of an apostrophe) becomes `'`, whitespace is collapsed, and each term keeps its most common casing. Reaction keys hash the cleaned term, so `Albright^s disease` and `Albright's disease` are one reaction. Unknown-indication placeholders become NULL.
+# - `fact_report_comedication` and `dim_comedication` exist because Direct Lake can't map two semantic model tables to one Delta table. The model needs a second, independent drug filter for "other drugs on the same report".
 # - Gold tables contain no array, struct or map columns, for Direct Lake, the SQL analytics endpoint, Data Agent and Rayfin.
-# - FAERS reports are unvalidated. Signals are for generating hypotheses and do not establish causality or incidence.
+# - FAERS reports are unvalidated. Counts do not establish causality or incidence.
 # - The session holds a fixed 8 executors (64 cores) so the large joins and aggregations don't wait on dynamic allocation.
 # - Runs as the last step of the `pl_fda_one_time_build` pipeline. Its default lakehouse is set when `nb_fda_install` installs it, so no lakehouse needs to be attached by hand.
 
@@ -68,7 +70,7 @@
 
 p_silver_schema = "silver"
 p_gold_schema = "gold"
-p_min_cases = 3            # minimum co-reported cases (a) for agg_drug_reaction and signals
+p_min_cases = 3            # minimum co-reported cases (a) for agg_drug_reaction
 p_recent_years = 3         # length of the recent-period window, ending at the latest receive date
 
 # METADATA ********************
@@ -136,6 +138,20 @@ def most_frequent(df, key, col, alias=None):
               .withColumn("_rk", F.row_number().over(w)).where("_rk = 1")
               .select(key, F.col(col).alias(alias or col)))
 
+
+INDICATION_PLACEHOLDERS = ["product used for unknown indication", "drug use for unknown indication", "ill-defined disorder"]
+
+
+def clean_term(col):
+    """Free-text MedDRA term: '^' (source encoding of an apostrophe) -> "'", trim, collapse spaces; blank -> NULL."""
+    c = F.trim(F.regexp_replace(F.regexp_replace(col, r"\^", "'"), r"\s+", " "))
+    return F.when(c == "", F.lit(None)).otherwise(c)
+
+
+def reaction_norm(col):
+    """Case-insensitive reaction identity used for reaction_key (dim and fact must match)."""
+    return F.coalesce(F.lower(clean_term(col)), F.lit("unknown"))
+
 # METADATA ********************
 
 # META {
@@ -191,10 +207,10 @@ bridge = (pharm.join(drug.select("_report_uid", "drug_seq", "drug_name"), ["_rep
           .distinct())
 save(bridge, "bridge_drug_pharm_class")
 
-# Reaction dimension: case-insensitive MedDRA PT, displayed with its most common casing.
-reaction_norm = reaction.select(F.coalesce(F.lower("reaction_pt"), F.lit("unknown")).alias("reaction_norm"),
-                                F.coalesce("reaction_pt", F.lit("Unknown")).alias("reaction_pt"))
-dim_reaction = (most_frequent(reaction_norm, "reaction_norm", "reaction_pt")
+# Reaction dimension: case-insensitive cleaned MedDRA PT, displayed with its most common casing.
+reaction_terms = reaction.select(reaction_norm(F.col("reaction_pt")).alias("reaction_norm"),
+                                 F.coalesce(clean_term(F.col("reaction_pt")), F.lit("Unknown")).alias("reaction_pt"))
+dim_reaction = (most_frequent(reaction_terms, "reaction_norm", "reaction_pt")
                 .select(hkey("reaction_norm").alias("reaction_key"), "reaction_pt"))
 save(dim_reaction, "dim_reaction", zorder=["reaction_pt"])
 
@@ -245,15 +261,28 @@ fact_report = (report.join(fatal_reports, "_report_uid", "left")
                        "drug_count", "suspect_drug_count", "reaction_count"))
 save(fact_report, "fact_report", zorder=["receive_date_key"])
 
-fact_report_drug = drug.select(hkey("safetyreport_id").alias("report_key"), hkey("drug_name").alias("drug_key"),
-                               "drug_seq", "drug_role", (F.col("drug_role") == "Suspect").alias("is_suspect"),
-                               "route", "action_taken", "rechallenge", "drug_indication")
+# Indications: cleaned, placeholders -> NULL, one display casing per case-insensitive term.
+ind_clean = clean_term(F.col("drug_indication"))
+drug_ind = (drug.withColumn("_ind", F.when(F.lower(ind_clean).isin(INDICATION_PLACEHOLDERS), F.lit(None)).otherwise(ind_clean))
+                .withColumn("_ind_norm", F.lower("_ind")))
+indication_lookup = most_frequent(drug_ind.select("_ind_norm", "_ind"), "_ind_norm", "_ind", "_ind_display")
+
+fact_report_drug = (drug_ind.join(F.broadcast(indication_lookup), "_ind_norm", "left")
+                    .select(hkey("safetyreport_id").alias("report_key"), hkey("drug_name").alias("drug_key"),
+                            "drug_seq", "drug_role", (F.col("drug_role") == "Suspect").alias("is_suspect"),
+                            "route", "action_taken", "rechallenge", F.col("_ind_display").alias("drug_indication")))
 save(fact_report_drug, "fact_report_drug", zorder=["drug_key"])
 
 fact_report_reaction = reaction.select(hkey("safetyreport_id").alias("report_key"),
-                                       hkey(F.coalesce(F.lower("reaction_pt"), F.lit("unknown"))).alias("reaction_key"),
+                                       hkey(reaction_norm(F.col("reaction_pt"))).alias("reaction_key"),
                                        "reaction_seq", "reaction_outcome", "is_fatal_outcome")
 save(fact_report_reaction, "fact_report_reaction", zorder=["reaction_key"])
+
+# Co-medication role for the semantic model: separate tables, because Direct Lake can't map two model tables to one Delta table.
+save(spark.table(f"{G}.fact_report_drug").select("report_key", "drug_key", "drug_role", "drug_indication"),
+     "fact_report_comedication", zorder=["report_key"])
+save(spark.table(f"{G}.dim_drug").select("drug_key", "drug_name", "brand_names", "pharm_class_epc", "is_unknown"),
+     "dim_comedication")
 
 # METADATA ********************
 
@@ -274,7 +303,7 @@ frd = spark.table(f"{G}.fact_report_drug")
 frr = spark.table(f"{G}.fact_report_reaction")
 d_drug = spark.table(f"{G}.dim_drug").select("drug_key", "drug_name")
 d_reaction = spark.table(f"{G}.dim_reaction").select("reaction_key", "reaction_pt")
-# UNKNOWN (no identifiable drug) stays in the facts but is left out of drug-level summaries and signals.
+# UNKNOWN (no identifiable drug) stays in the facts but is left out of drug-level summaries.
 known_drugs = spark.table(f"{G}.dim_drug").where("NOT is_unknown").select("drug_key")
 
 recent_start = F.add_months(F.lit(max_receive_date), -12 * p_recent_years)
@@ -340,67 +369,13 @@ drug_reaction = (pairs.where(F.col("a") >= p_min_cases)
                  .join(d_drug, "drug_key").join(d_reaction, "reaction_key"))
 save(drug_reaction, "agg_drug_reaction", zorder=["drug_name", "reaction_pt"])
 
-# METADATA ********************
-
-# META {
-# META   "language": "python",
-# META   "language_group": "synapse_pyspark"
-# META }
-
-# MARKDOWN ********************
-
-# ## Disproportionality signals (PRR, ROR, chi-square)
-# The universe is reports with at least one suspect drug and at least one reaction, per period.
-# The 2×2 table for each drug–reaction pair is:
-# - `a` = drug and reaction
-# - `b` = drug without the reaction
-# - `c` = reaction without the drug
-# - `d` = neither
-# 
-# A row is flagged when it meets the Evans criteria: PRR ≥ 2, chi-square (Yates) ≥ 4 and a ≥ 3.
-
-# CELL ********************
-
-universe = suspect_p.select("report_key", "period").distinct().join(reaction_by_report.select("report_key").distinct(), "report_key")
-n_total = universe.groupBy("period").agg(F.count("*").alias("n_total"))
-drug_totals = suspect_p.join(universe, ["report_key", "period"], "left_semi").groupBy("drug_key", "period").agg(F.count("*").alias("drug_reports"))
-reaction_totals = (reaction_by_report.select("report_key", "reaction_key").join(universe, "report_key")
-                   .groupBy("reaction_key", "period").agg(F.count("*").alias("reaction_reports")))
-
-a, b, c, d = (F.col(x).cast("double") for x in ("a", "b", "c", "d"))
-n = F.col("n_total").cast("double")
-valid = (F.col("b") > 0) & (F.col("c") > 0) & (F.col("d") > 0)
-prr = (a / (a + b)) / (c / (c + d))
-se_ln_prr = F.sqrt(1 / a - 1 / (a + b) + 1 / c - 1 / (c + d))
-ror = (a * d) / (b * c)
-se_ln_ror = F.sqrt(1 / a + 1 / b + 1 / c + 1 / d)
-chi_sq = n * F.pow(F.greatest(F.abs(a * d - b * c) - n / 2, F.lit(0.0)), 2) / ((a + b) * (c + d) * (a + c) * (b + d))
-
-signals = (pairs.where(F.col("a") >= p_min_cases).select("drug_key", "reaction_key", "period", "a")
-           .join(drug_totals, ["drug_key", "period"]).join(reaction_totals, ["reaction_key", "period"]).join(n_total, "period")
-           .withColumn("b", F.col("drug_reports") - F.col("a"))
-           .withColumn("c", F.col("reaction_reports") - F.col("a"))
-           .withColumn("d", F.col("n_total") - F.col("a") - F.col("b") - F.col("c"))
-           .withColumn("prr", F.when(valid, F.round(prr, 4)))
-           .withColumn("prr_lower_95", F.when(valid, F.round(F.exp(F.log(prr) - 1.96 * se_ln_prr), 4)))
-           .withColumn("prr_upper_95", F.when(valid, F.round(F.exp(F.log(prr) + 1.96 * se_ln_prr), 4)))
-           .withColumn("ror", F.when(valid, F.round(ror, 4)))
-           .withColumn("ror_lower_95", F.when(valid, F.round(F.exp(F.log(ror) - 1.96 * se_ln_ror), 4)))
-           .withColumn("ror_upper_95", F.when(valid, F.round(F.exp(F.log(ror) + 1.96 * se_ln_ror), 4)))
-           .withColumn("chi_square", F.when(valid, F.round(chi_sq, 4)))
-           .withColumn("signal_flag", F.coalesce((F.col("prr") >= 2) & (F.col("chi_square") >= 4) & (F.col("a") >= 3), F.lit(False)))
-           .join(d_drug, "drug_key").join(d_reaction, "reaction_key")
-           .select("drug_key", "drug_name", "reaction_key", "reaction_pt", "period",
-                   "a", "b", "c", "d", "n_total", "drug_reports", "reaction_reports",
-                   "prr", "prr_lower_95", "prr_upper_95", "ror", "ror_lower_95", "ror_upper_95",
-                   "chi_square", "signal_flag"))
-save(signals, "agg_drug_reaction_signal", zorder=["drug_name", "reaction_pt"])
-
 _ = pairs.unpersist()
 _ = suspect_p.unpersist()
 
-# The dataset disclaimer is documented in medallion-architecture-plan.md §8; remove the table earlier builds created.
+# Remove tables that earlier builds created: the dataset disclaimer is documented in
+# medallion-architecture-plan.md §8, and the PRR/ROR signal table is no longer built.
 spark.sql(f"DROP TABLE IF EXISTS {G}.ref_dataset_info")
+spark.sql(f"DROP TABLE IF EXISTS {G}.agg_drug_reaction_signal")
 
 # METADATA ********************
 
@@ -426,13 +401,21 @@ checks = {
     "no_orphan_reaction_keys": frr.join(spark.table(f"{G}.dim_reaction"), "reaction_key", "left_anti").count() == 0,
     "unknown_excluded_from_aggregates": all(
         spark.table(f"{G}.{t}").where("drug_name = 'UNKNOWN'").limit(1).count() == 0
-        for t in ("agg_drug_summary", "agg_drug_reaction", "agg_drug_reaction_signal")),
+        for t in ("agg_drug_summary", "agg_drug_reaction")),
+    "no_caret_in_terms": (frd.where(F.col("drug_indication").contains("^")).limit(1).count() == 0
+                          and spark.table(f"{G}.dim_reaction").where(F.col("reaction_pt").contains("^")).limit(1).count() == 0),
+    "no_indication_placeholders": frd.where(F.lower("drug_indication").isin(INDICATION_PLACEHOLDERS)).limit(1).count() == 0,
+    "comedication_fact_matches": row_counts["fact_report_comedication"] == row_counts["fact_report_drug"],
+    "comedication_dim_matches": (row_counts["dim_comedication"] == row_counts["dim_drug"]
+                                 and spark.table(f"{G}.dim_comedication").select("drug_key").distinct().count() == row_counts["dim_drug"]),
+    "no_orphan_comedication_keys": spark.table(f"{G}.fact_report_comedication")
+        .join(spark.table(f"{G}.dim_comedication"), "drug_key", "left_anti").limit(1).count() == 0,
 }
 print(json.dumps({"row_counts": row_counts, "checks": checks}, indent=2))
 
-print("Top all-time signals by case count:")
-(spark.table(f"{G}.agg_drug_reaction_signal").where("period = 'all_time' AND signal_flag")
- .orderBy(F.col("a").desc()).select("drug_name", "reaction_pt", "a", "prr", "ror", "chi_square").show(15, truncate=False))
+print("Top all-time suspect drug × reaction pairs by report count:")
+(spark.table(f"{G}.agg_drug_reaction").where("period = 'all_time'")
+ .orderBy(F.col("reports").desc()).select("drug_name", "reaction_pt", "reports", "serious_reports").show(15, truncate=False))
 
 failed = [k for k, v in checks.items() if not v]
 if failed:

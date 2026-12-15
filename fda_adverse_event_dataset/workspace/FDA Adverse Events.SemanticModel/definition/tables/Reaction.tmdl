@@ -1,0 +1,22 @@
+/// Reaction (adverse event or side effect) as a MedDRA Preferred Term.
+table Reaction
+
+	column 'Reaction Key'
+		dataType: int64
+		isHidden
+		summarizeBy: none
+		sourceColumn: reaction_key
+
+	/// MedDRA Preferred Term for the adverse event (side effect), e.g. Headache.
+	column Reaction
+		dataType: string
+		isDefaultLabel
+		summarizeBy: none
+		sourceColumn: reaction_pt
+
+	partition Reaction = entity
+		mode: directLake
+		source
+			entityName: dim_reaction
+			schemaName: gold
+			expressionSource: 'DirectLake - fda_adverse_events_lakehouse'

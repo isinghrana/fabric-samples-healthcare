@@ -1,0 +1,36 @@
+/// openFDA pharmacologic classes. Therapeutic class = Class Type EPC. A drug can belong to several classes.
+table 'Pharmacologic Class'
+
+	column 'Pharm Class Key'
+		dataType: int64
+		isHidden
+		summarizeBy: none
+		sourceColumn: pharm_class_key
+
+	/// Class name, e.g. Tumor Necrosis Factor Blocker [EPC].
+	column 'Pharmacologic Class'
+		dataType: string
+		isDefaultLabel
+		summarizeBy: none
+		sourceColumn: pharm_class
+
+	/// EPC (established pharmacologic class, i.e. therapeutic class), MOA (mechanism of action), PE (physiologic effect), or CS (chemical structure).
+	column 'Class Type'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: class_type
+
+	hierarchy 'Class Hierarchy'
+
+		level 'Class Type'
+			column: 'Class Type'
+
+		level 'Pharmacologic Class'
+			column: 'Pharmacologic Class'
+
+	partition 'Pharmacologic Class' = entity
+		mode: directLake
+		source
+			entityName: dim_pharm_class
+			schemaName: gold
+			expressionSource: 'DirectLake - fda_adverse_events_lakehouse'

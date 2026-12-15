@@ -1,0 +1,46 @@
+/// Drug being analyzed, identified by a rule-based generic name. Names are approximate; brand names typed by reporters can appear as separate drugs.
+table Drug
+
+	column 'Drug Key'
+		dataType: int64
+		isHidden
+		summarizeBy: none
+		sourceColumn: drug_key
+
+	/// Rule-based generic drug name, e.g. ADALIMUMAB. Combination products list sorted ingredients joined with " / ".
+	column 'Drug Name'
+		dataType: string
+		isDefaultLabel
+		summarizeBy: none
+		sourceColumn: drug_name
+
+	/// Up to 10 openFDA brand names for the drug, separated by "; ". Search here for brand names such as Humira.
+	column 'Brand Names'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: brand_names
+
+	/// Most common openFDA product type, e.g. HUMAN PRESCRIPTION DRUG.
+	column 'Product Type'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: product_type
+
+	/// The drug's main established pharmacologic class (therapeutic class), e.g. Tumor Necrosis Factor Blocker [EPC]. Blank when openFDA has none.
+	column 'Pharmacologic Class EPC'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: pharm_class_epc
+
+	/// True for the UNKNOWN placeholder drug. Measures and drug rankings exclude it.
+	column 'Is Unknown'
+		dataType: boolean
+		summarizeBy: none
+		sourceColumn: is_unknown
+
+	partition Drug = entity
+		mode: directLake
+		source
+			entityName: dim_drug
+			schemaName: gold
+			expressionSource: 'DirectLake - fda_adverse_events_lakehouse'

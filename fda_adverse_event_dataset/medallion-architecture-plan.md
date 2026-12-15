@@ -356,8 +356,10 @@ Single-word names such as `POTASSIUM` or `MAGNESIUM` are never changed, because 
 | `gold.dim_reaction` | MedDRA PT (case-insensitive) | `reaction_key`, `reaction_pt` (most common casing) |
 | `gold.dim_country` | Country code | `country_key`, `country_code`, `country_name` (ISO-2 codes resolved to English names; other values kept as-is). Country is `occur_country`, falling back to `primary_source_country`. |
 | `gold.fact_report` | Report | `report_key`, `safetyreport_id`, `receive_date_key`, `receive_date`, `occur_country_key`, `report_type`, `reporter_qualification`, `is_hcp_reported`, `sender_type`, `patient_sex`, `age_group`, `patient_age_years`, `patient_weight_kg`, seriousness flags, `has_fatal_reaction`, `drug_count`, `suspect_drug_count`, `reaction_count` |
-| `gold.fact_report_drug` | Report × drug | `report_key`, `drug_key`, `drug_seq`, `drug_role`, `is_suspect`, `route`, `action_taken`, `rechallenge`, `drug_indication` |
+| `gold.fact_report_drug` | Report × drug | `report_key`, `drug_key`, `drug_seq`, `drug_role`, `is_suspect`, `route`, `action_taken`, `rechallenge`, `drug_indication` (cleaned: one casing per term, unknown-indication placeholders set to NULL, `^` replaced with `'`) |
 | `gold.fact_report_reaction` | Report × reaction | `report_key`, `reaction_key`, `reaction_seq`, `reaction_outcome`, `is_fatal_outcome` |
+| `gold.fact_report_comedication` | Report × drug | Slim copy of `fact_report_drug` (`report_key`, `drug_key`, `drug_role`, `drug_indication`). The semantic model uses it for the Co-medication role, because Direct Lake can't map two model tables to one Delta table. |
+| `gold.dim_comedication` | `drug_name` | Copy of `dim_drug` (`drug_key`, `drug_name`, `brand_names`, `pharm_class_epc`, `is_unknown`) for the Co-medication role |
 
 Keys are deterministic `xxhash64` (bigint) values of the natural key. The Gold validation step checks that keys are unique.
 
@@ -374,27 +376,19 @@ Keys are deterministic `xxhash64` (bigint) values of the natural key. The Gold v
 | `gold.agg_report_trend_monthly` | Month × country × report type × reporter qualification | Reports, serious, death, hospitalization, life-threatening, fatal-outcome, and HCP-reported counts |
 | `gold.agg_drug_summary` | Suspect drug × period (`all_time`, `last_3_years`) | Drug name, report counts, serious and fatal-outcome counts, sex and age-band counts, first and last receive dates, serious %, top indication |
 | `gold.agg_drug_reaction` | Suspect drug × reaction PT × period, where reports ≥ 3 | Drug and reaction names, co-reported counts, serious, death, and fatal-outcome counts, and rank within the drug |
-| `gold.agg_drug_reaction_signal` | Suspect drug × reaction PT × period, where `a ≥ 3` | Disproportionality metrics (see below) |
 
 The aggregate tables include `drug_name` and `reaction_pt` directly so that Rayfin and the Data Agent can query them without joins.
 
-The drug-level tables (`agg_drug_summary`, `agg_drug_reaction`, and `agg_drug_reaction_signal`) **exclude the `UNKNOWN` drug**, because an entry with no identifiable drug can't be compared with other drugs. Reports whose only suspect drug is `UNKNOWN` are also left out of the signal calculation, so they don't distort its denominators. The Gold validation step checks that `UNKNOWN` doesn't appear in these tables.
+The drug-level tables (`agg_drug_summary` and `agg_drug_reaction`) **exclude the `UNKNOWN` drug**, because an entry with no identifiable drug can't be compared with other drugs. The Gold validation step checks that `UNKNOWN` doesn't appear in these tables.
 
-**Signal metrics:** The signal table stores 2×2 contingency counts `a`, `b`, `c`, and `d` over distinct reports where the drug is suspect. From these counts it calculates:
-
-- **PRR** with a 95% confidence interval
-- **ROR** with a 95% confidence interval
-- chi-square
-- a `signal_flag` that follows the Evans criteria: PRR ≥ 2, chi-square ≥ 4, and `a` ≥ 3
-
-Two periods are included: `all_time` and `last_3_years`. The minimum case count is `a ≥ 3`. Signals generate hypotheses and should not be treated as conclusions.
+Disproportionality statistics (PRR, ROR, chi-square) are not computed, to keep the sample simple. Earlier builds wrote them to `gold.agg_drug_reaction_signal`; the Gold notebook now drops that table if it exists.
 
 ### 4.3 Insights supported
 
 1. Report volume from 2004 to 2026 by seriousness, country, report type, and reporter qualification
 2. Suspect drugs and pharmacologic classes with the most serious or fatal-outcome reports, including trends
 3. Top co-reported reactions for a drug, with demographic breakdowns
-4. Drug–reaction pairs with disproportionate reporting, all time and in the last 3 years
+4. The most frequently co-reported drug–reaction pairs, all time and in the last 3 years
 5. Outcomes, including death, hospitalization, and life-threatening events, by age group and sex
 6. Consumer versus healthcare-professional reporting mix over time and by drug
 7. Drug actions, such as withdrawal or dose reduction, and rechallenge compared with reaction outcomes
@@ -408,7 +402,7 @@ Two periods are included: `all_time` and `last_3_years`. The minimum case count 
 | 0 | Create `silver` and `gold` schemas | `SHOW SCHEMAS` |
 | 1 | Pilot `nb_fda_01_silver_load` on `2004q1`, `2025q4`, and `all_other` in a scratch schema | Row counts match `meta.results.total`, and the largest (~930 MB) files parse |
 | 2 | Run the full load across all 92 quarter sets, then finalize (deduplicate, `OPTIMIZE`, `VACUUM`) | Validation gates in §3.4 |
-| 3 | Run `nb_fda_02_gold_build` | Gold totals reconcile with Silver, keys are unique, and dimensions have no orphan keys; spot-check top signals |
+| 3 | Run `nb_fda_02_gold_build` | Gold totals reconcile with Silver, keys are unique, and dimensions have no orphan keys; spot-check the top drug–reaction pairs |
 | 4 | Add table and column descriptions to Silver and Gold using `onelake-catalog-cli` **curate** mode | Descriptions are visible in the OneLake catalog |
 
 **Notebook conventions:**
@@ -443,7 +437,8 @@ Two periods are included: `all_time` and `last_3_years`. The minimum case count 
 | Download notebook (pipeline step 1) | `nb_fda_00_download_dataset` | [workspace/nb_fda_00_download_dataset.Notebook](./workspace/nb_fda_00_download_dataset.Notebook) |
 | Silver load notebook (pipeline step 2) | `nb_fda_01_silver_load` | [workspace/nb_fda_01_silver_load.Notebook](./workspace/nb_fda_01_silver_load.Notebook) |
 | Gold build notebook (pipeline step 3) | `nb_fda_02_gold_build` | [workspace/nb_fda_02_gold_build.Notebook](./workspace/nb_fda_02_gold_build.Notebook) |
-| Orchestration pipeline: Download Dataset → Load Silver → Build Gold | `pl_fda_one_time_build` | [workspace/pl_fda_one_time_build.DataPipeline](./workspace/pl_fda_one_time_build.DataPipeline) |
+| Orchestration pipeline: Download Dataset → Load Silver → Build Gold → Install Semantic Model and Report | `pl_fda_one_time_build` | [workspace/pl_fda_one_time_build.DataPipeline](./workspace/pl_fda_one_time_build.DataPipeline) |
+| Semantic model and report install (pipeline step 4) | `nb_fda_03_install_semantic_model_report` | [workspace/nb_fda_03_install_semantic_model_report.Notebook](./workspace/nb_fda_03_install_semantic_model_report.Notebook) |
 
 The `workspace/` folder uses the Fabric Git integration layout and is exported from the development workspace with the Fabric CLI.
 
@@ -460,7 +455,7 @@ Blank or missing values use the defaults below. Pipeline runs pass an empty para
 | `p_finalize` | `true` | Silver | Deduplicate report versions, then run `OPTIMIZE` and `VACUUM` |
 | `p_reset` | `false` | Silver | Drop all Silver tables and reload from scratch. Required when existing tables have a different layout; the notebook stops with a message if a reset is needed. |
 | `p_silver_schema` / `p_gold_schema` | `silver` / `gold` | Both | Target schemas; set these to scratch schemas for test runs |
-| `p_min_cases` | `3` | Gold | Minimum number of co-reported cases for `agg_drug_reaction` and signals |
+| `p_min_cases` | `3` | Gold | Minimum number of co-reported cases for `agg_drug_reaction` |
 | `p_recent_years` | `3` | Gold | Length of the recent-period window |
 
 ### Run the full build
@@ -504,7 +499,6 @@ Blank or missing values use the defaults below. Pipeline runs pass an empty para
 | Placeholders (all loaded rows) | `UNSPECIFIED INGREDIENT` (about 131 K rows), `UNKNOWN MEDICATION`, `NO DRUG NAME`, and similar phrases become placeholders. Qualified real drugs such as `INSULIN NOS` and `VITAMIN D NOS` keep their names. Only 4 distinct openFDA generic names reduce to nothing. |
 | Generic-name selection (all 57.7 M matched rows) | Matching the reported substance changes the name for 0.59% of rows compared with shortest-only, for example `ANTI ITCH` → `HYDROCORTISONE` and `LIDICAINE` → `LIDOCAINE` |
 | Gold | `dim_drug` has `drug_key`, `drug_name`, `brand_names`, `product_type`, `pharm_class_epc`, `is_unknown`. In the scratch run, `UNKNOWN` covers 1,743 drug rows (410 suspect); they remain in `fact_report_drug`, and none appear in the three drug-level aggregate tables. There is no `ref_dataset_info` table. |
-| Signals | Top all-time signals are clinically plausible, for example dupilumab with atopic dermatitis and paroxetine with drug withdrawal syndrome |
 
 ---
 
@@ -512,14 +506,14 @@ Blank or missing values use the defaults below. Pipeline runs pass an empty para
 
 Use this text in the README, on the Power BI "About the data" page, in the Data Agent instructions, and in the Rayfin app.
 
-> **About this data.** FAERS adverse event reports are voluntarily submitted and are not validated. They can't establish that a drug caused a reaction, and report counts can't be used to estimate how often a reaction occurs. A report can list several drugs and several reactions, and reactions aren't linked to a specific drug. Disproportionality signals (PRR and ROR) only suggest hypotheses. Cases reported to FDA by more than one party, under different report IDs, aren't de-duplicated. Don't rely on these data to make decisions about medical care.
+> **About this data.** FAERS adverse event reports are voluntarily submitted and are not validated. They can't establish that a drug caused a reaction, and report counts can't be used to estimate how often a reaction occurs. A report can list several drugs and several reactions, and reactions aren't linked to a specific drug. Cases reported to FDA by more than one party, under different report IDs, aren't de-duplicated. Don't rely on these data to make decisions about medical care.
 >
 > **Drug identification.** FAERS has no standardized drug identifier. Each reported drug is named by simple rules:
 > - Use the openFDA generic name that matches the reported active substance, otherwise the shortest openFDA generic name. If openFDA has no match, use the reported active substance, otherwise the reported product name.
 > - Then remove parenthetical text, strengths, qualifiers such as NOS, and common salt words, and write combination products as alphabetically sorted ingredients.
-> - Placeholder entries such as UNSPECIFIED INGREDIENT or UNKNOWN DRUG are grouped as UNKNOWN, which is excluded from drug-level summaries and signals.
+> - Placeholder entries such as UNSPECIFIED INGREDIENT or UNKNOWN DRUG are grouped as UNKNOWN, which is excluded from drug-level summaries.
 >
-> No authoritative drug vocabulary such as RxNorm is used. Misspellings, brand names entered as free text, and uncommon entries may appear as separate drugs, so drug-level counts and signals are approximate and intended for demonstration only.
+> No authoritative drug vocabulary such as RxNorm is used. Misspellings, brand names entered as free text, and uncommon entries may appear as separate drugs, so drug-level counts are approximate and intended for demonstration only.
 
 ---
 

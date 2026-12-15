@@ -1,0 +1,357 @@
+/// One row per FAERS safety report (case). Count cases with [Reports], or [Suspect Drug Reports] for drug questions. Date is the FDA receive date.
+table 'Safety Report'
+
+	/// Distinct safety reports matching all filters, including Drug, Reaction and Co-medication. For questions about a drug, use [Suspect Drug Reports].
+	measure Reports = ```
+			VAR _coMed =
+			    ISCROSSFILTERED ( 'Co-medication' )
+			        || ISFILTERED ( 'Report Co-medication'[Co-medication Indication] )
+			        || ISFILTERED ( 'Report Co-medication'[Co-medication Role] )
+			VAR _drugSelected =
+			    ISFILTERED ( 'Drug'[Drug Name] ) || ISFILTERED ( 'Drug'[Brand Names] )
+			RETURN
+			    IF (
+			        NOT _coMed,
+			        CALCULATE (
+			            COUNTROWS ( 'Safety Report' ),
+			            CROSSFILTER ( 'Report Drug'[Report Key], 'Safety Report'[Report Key], BOTH ),
+			            CROSSFILTER ( 'Report Reaction'[Report Key], 'Safety Report'[Report Key], BOTH )
+			        ),
+			        IF (
+			            _drugSelected,
+			            -- Co-medication path with a selected drug: the drug is never its own co-medication
+			            VAR _drugs = VALUES ( 'Drug'[Drug Key] )
+			            RETURN
+			                CALCULATE (
+			                    COUNTROWS ( 'Safety Report' ),
+			                    CROSSFILTER ( 'Report Drug'[Report Key], 'Safety Report'[Report Key], BOTH ),
+			                    CROSSFILTER ( 'Report Reaction'[Report Key], 'Safety Report'[Report Key], BOTH ),
+			                    CROSSFILTER ( 'Report Co-medication'[Report Key], 'Safety Report'[Report Key], BOTH ),
+			                    KEEPFILTERS ( NOT 'Co-medication'[Drug Key] IN _drugs )
+			                ),
+			            CALCULATE (
+			                COUNTROWS ( 'Safety Report' ),
+			                CROSSFILTER ( 'Report Drug'[Report Key], 'Safety Report'[Report Key], BOTH ),
+			                CROSSFILTER ( 'Report Reaction'[Report Key], 'Safety Report'[Report Key], BOTH ),
+			                CROSSFILTER ( 'Report Co-medication'[Report Key], 'Safety Report'[Report Key], BOTH )
+			            )
+			        )
+			    )
+			```
+		formatString: #,##0
+		displayFolder: Volume
+
+	/// Default count for any drug question: reports where the filtered drug was a suspect (UNKNOWN drug excluded).
+	measure 'Suspect Drug Reports' = ```
+			CALCULATE (
+			    [Reports],
+			    KEEPFILTERS ( 'Report Drug'[Is Suspect] = TRUE () ),
+			    KEEPFILTERS ( 'Drug'[Is Unknown] = FALSE () )
+			)
+			```
+		formatString: #,##0
+		displayFolder: Volume
+
+	/// Reports classified as serious (death, life-threatening, hospitalization, disability, congenital anomaly or other serious).
+	measure 'Serious Reports' = CALCULATE ( [Reports], KEEPFILTERS ( 'Safety Report'[Is Serious] = TRUE () ) )
+		formatString: #,##0
+		displayFolder: Seriousness
+
+	/// Reports where the seriousness criterion was death.
+	measure 'Death Reports' = CALCULATE ( [Reports], KEEPFILTERS ( 'Safety Report'[Is Death] = TRUE () ) )
+		formatString: #,##0
+		displayFolder: Seriousness
+
+	/// Reports where the seriousness criterion was hospitalization.
+	measure 'Hospitalization Reports' = CALCULATE ( [Reports], KEEPFILTERS ( 'Safety Report'[Is Hospitalization] = TRUE () ) )
+		formatString: #,##0
+		displayFolder: Seriousness
+
+	/// Reports where the event was life-threatening.
+	measure 'Life Threatening Reports' = CALCULATE ( [Reports], KEEPFILTERS ( 'Safety Report'[Is Life Threatening] = TRUE () ) )
+		formatString: #,##0
+		displayFolder: Seriousness
+
+	/// Reports where a reaction in the current filter had a fatal outcome. With no Reaction filter, reports with any fatal reaction.
+	measure 'Fatal Outcome Reports' = CALCULATE ( [Reports], KEEPFILTERS ( 'Report Reaction'[Is Fatal Outcome] = TRUE () ) )
+		formatString: #,##0
+		displayFolder: Seriousness
+
+	/// Serious reports where the filtered drug was a suspect. Use to rank drugs by serious reports.
+	measure 'Suspect Serious Reports' = CALCULATE ( [Suspect Drug Reports], KEEPFILTERS ( 'Safety Report'[Is Serious] = TRUE () ) )
+		formatString: #,##0
+		displayFolder: Seriousness
+
+	/// Death reports where the filtered drug was a suspect.
+	measure 'Suspect Death Reports' = CALCULATE ( [Suspect Drug Reports], KEEPFILTERS ( 'Safety Report'[Is Death] = TRUE () ) )
+		formatString: #,##0
+		displayFolder: Seriousness
+
+	/// Hospitalization reports where the filtered drug was a suspect.
+	measure 'Suspect Hospitalization Reports' = CALCULATE ( [Suspect Drug Reports], KEEPFILTERS ( 'Safety Report'[Is Hospitalization] = TRUE () ) )
+		formatString: #,##0
+		displayFolder: Seriousness
+
+	/// Share of reports that are serious, over all reports in the filter. For a single drug, use [Suspect Serious %]. Not a risk rate.
+	measure 'Serious %' = DIVIDE ( [Serious Reports], [Reports] )
+		formatString: 0.0%
+		displayFolder: Seriousness
+
+	/// Share of reports with death as a seriousness criterion. Not a mortality rate.
+	measure 'Death %' = DIVIDE ( [Death Reports], [Reports] )
+		formatString: 0.0%
+		displayFolder: Seriousness
+
+	/// Share of reports with hospitalization as a seriousness criterion.
+	measure 'Hospitalization %' = DIVIDE ( [Hospitalization Reports], [Reports] )
+		formatString: 0.0%
+		displayFolder: Seriousness
+
+	/// For a drug: share of its suspect reports that are serious. Use this, not [Serious %], when comparing drugs.
+	measure 'Suspect Serious %' = DIVIDE ( [Suspect Serious Reports], [Suspect Drug Reports] )
+		formatString: 0.0%
+		displayFolder: Seriousness
+
+	/// For a drug: share of its suspect reports with death as a seriousness criterion. Not a mortality rate.
+	measure 'Suspect Death %' = DIVIDE ( [Suspect Death Reports], [Suspect Drug Reports] )
+		formatString: 0.0%
+		displayFolder: Seriousness
+
+	/// For a drug: share of its suspect reports with hospitalization as a seriousness criterion.
+	measure 'Suspect Hospitalization %' = DIVIDE ( [Suspect Hospitalization Reports], [Suspect Drug Reports] )
+		formatString: 0.0%
+		displayFolder: Seriousness
+
+	/// Share of reports with known age that are for patients 65 or older (Age Group 65-74 and 75+).
+	measure 'Elderly Share %' = ```
+			VAR _known = CALCULATE ( [Reports], KEEPFILTERS ( 'Safety Report'[Age Group] <> "Unknown" ) )
+			VAR _elderly = CALCULATE ( [Reports], KEEPFILTERS ( 'Safety Report'[Age Group] IN { "65-74", "75+" } ) )
+			RETURN DIVIDE ( _elderly, _known )
+			```
+		formatString: 0.0%
+		displayFolder: Comparison
+
+	/// Share of reports with known sex that are for female patients.
+	measure 'Female Share %' = ```
+			VAR _known = CALCULATE ( [Reports], KEEPFILTERS ( 'Safety Report'[Patient Sex] IN { "Female", "Male" } ) )
+			VAR _female = CALCULATE ( [Reports], KEEPFILTERS ( 'Safety Report'[Patient Sex] = "Female" ) )
+			RETURN DIVIDE ( _female, _known )
+			```
+		formatString: 0.0%
+		displayFolder: Comparison
+
+	/// Average patient age in years at onset, over reports with a known age that match all filters.
+	measure 'Average Patient Age' = ```
+			VAR _coMed =
+			    ISCROSSFILTERED ( 'Co-medication' )
+			        || ISFILTERED ( 'Report Co-medication'[Co-medication Indication] )
+			        || ISFILTERED ( 'Report Co-medication'[Co-medication Role] )
+			VAR _drugSelected =
+			    ISFILTERED ( 'Drug'[Drug Name] ) || ISFILTERED ( 'Drug'[Brand Names] )
+			RETURN
+			    IF (
+			        NOT _coMed,
+			        CALCULATE (
+			            AVERAGE ( 'Safety Report'[Patient Age Years] ),
+			            CROSSFILTER ( 'Report Drug'[Report Key], 'Safety Report'[Report Key], BOTH ),
+			            CROSSFILTER ( 'Report Reaction'[Report Key], 'Safety Report'[Report Key], BOTH )
+			        ),
+			        IF (
+			            _drugSelected,
+			            VAR _drugs = VALUES ( 'Drug'[Drug Key] )
+			            RETURN
+			                CALCULATE (
+			                    AVERAGE ( 'Safety Report'[Patient Age Years] ),
+			                    CROSSFILTER ( 'Report Drug'[Report Key], 'Safety Report'[Report Key], BOTH ),
+			                    CROSSFILTER ( 'Report Reaction'[Report Key], 'Safety Report'[Report Key], BOTH ),
+			                    CROSSFILTER ( 'Report Co-medication'[Report Key], 'Safety Report'[Report Key], BOTH ),
+			                    KEEPFILTERS ( NOT 'Co-medication'[Drug Key] IN _drugs )
+			                ),
+			            CALCULATE (
+			                AVERAGE ( 'Safety Report'[Patient Age Years] ),
+			                CROSSFILTER ( 'Report Drug'[Report Key], 'Safety Report'[Report Key], BOTH ),
+			                CROSSFILTER ( 'Report Reaction'[Report Key], 'Safety Report'[Report Key], BOTH ),
+			                CROSSFILTER ( 'Report Co-medication'[Report Key], 'Safety Report'[Report Key], BOTH )
+			            )
+			        )
+			    )
+			```
+		formatString: 0.0
+		displayFolder: Comparison
+
+	/// [Reports] in the same period one year earlier. Use with Date[Year].
+	measure 'Reports Prior Year' = CALCULATE ( [Reports], SAMEPERIODLASTYEAR ( 'Date'[Date] ) )
+		formatString: #,##0
+		displayFolder: Trend
+
+	/// Change in [Reports] from the prior year. 2026 covers January to September only.
+	measure 'Reports YoY Change' = ```
+			VAR _py = [Reports Prior Year]
+			RETURN IF ( NOT ISBLANK ( _py ), [Reports] - _py )
+			```
+		formatString: +#,##0;-#,##0;0
+		displayFolder: Trend
+
+	/// Percent change in [Reports] from the prior year. 2026 covers January to September only.
+	measure 'Reports YoY %' = DIVIDE ( [Reports YoY Change], [Reports Prior Year] )
+		formatString: +0.0%;-0.0%;0.0%
+		displayFolder: Trend
+
+	/// [Suspect Drug Reports] in the same period one year earlier.
+	measure 'Suspect Drug Reports Prior Year' = CALCULATE ( [Suspect Drug Reports], SAMEPERIODLASTYEAR ( 'Date'[Date] ) )
+		formatString: #,##0
+		displayFolder: Trend
+
+	/// Change in suspect-drug reports from the prior year. Rank drugs by this to find the largest increases between two named years.
+	measure 'Suspect Drug Reports YoY Change' = ```
+			VAR _py = [Suspect Drug Reports Prior Year]
+			RETURN IF ( NOT ISBLANK ( _py ), [Suspect Drug Reports] - _py )
+			```
+		formatString: +#,##0;-#,##0;0
+		displayFolder: Trend
+
+	/// Percent change in suspect-drug reports from the prior year.
+	measure 'Suspect Drug Reports YoY %' = DIVIDE ( [Suspect Drug Reports YoY Change], [Suspect Drug Reports Prior Year] )
+		formatString: +0.0%;-0.0%;0.0%
+		displayFolder: Trend
+
+	/// Latest FDA receive date in the data (2026-09-30), regardless of filters. Shows that 2026 is a partial year.
+	measure 'Latest Receive Date' = CALCULATE ( MAX ( 'Safety Report'[Receive Date] ), REMOVEFILTERS () )
+		formatString: yyyy-mm-dd
+		displayFolder: Trend
+
+	/// Average reports per calendar month in the current filter. Use by Month Name to look for monthly or seasonal patterns (receive date, not event date).
+	measure 'Average Monthly Reports' = AVERAGEX ( VALUES ( 'Date'[Year Month] ), [Reports] )
+		formatString: #,##0
+		displayFolder: Trend
+
+	column 'Report Key'
+		dataType: int64
+		isHidden
+		isAvailableInMdx: false
+		summarizeBy: none
+		sourceColumn: report_key
+
+	/// FAERS safety report (case) ID. Use on the Report Detail page to look up a case.
+	column 'Safety Report ID'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: safetyreport_id
+
+	column 'Receive Date Key'
+		dataType: int64
+		isHidden
+		isAvailableInMdx: false
+		summarizeBy: none
+		sourceColumn: receive_date_key
+
+	column 'Receive Date'
+		dataType: dateTime
+		isHidden
+		formatString: yyyy-mm-dd
+		summarizeBy: none
+		sourceColumn: receive_date
+
+	/// Spontaneous, Report from study, Other, Not available to sender, or Unknown.
+	column 'Report Type'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: report_type
+		displayFolder: Reporter
+
+	/// Physician, Pharmacist, Other health professional, Lawyer, Consumer or non-health professional, or Unknown.
+	column 'Reporter Qualification'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: reporter_qualification
+		displayFolder: Reporter
+
+	/// True when a physician, pharmacist or other health professional reported the case.
+	column 'Is HCP Reported'
+		dataType: boolean
+		summarizeBy: none
+		sourceColumn: is_hcp_reported
+		displayFolder: Reporter
+
+	/// Patient age band: 0-17, 18-44, 45-64, 65-74, 75+, Unknown. Elderly = 65-74 and 75+; children = 0-17.
+	column 'Age Group'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: age_group
+		displayFolder: Patient
+
+	/// Female, Male, or Unknown.
+	column 'Patient Sex'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: patient_sex
+		displayFolder: Patient
+
+	column 'Patient Age Years'
+		dataType: double
+		isHidden
+		summarizeBy: none
+		sourceColumn: patient_age_years
+
+	/// Report was serious (any seriousness criterion).
+	column 'Is Serious'
+		dataType: boolean
+		summarizeBy: none
+		sourceColumn: is_serious
+		displayFolder: Seriousness
+
+	/// Seriousness criterion: resulted in death.
+	column 'Is Death'
+		dataType: boolean
+		summarizeBy: none
+		sourceColumn: is_death
+		displayFolder: Seriousness
+
+	/// Seriousness criterion: life-threatening.
+	column 'Is Life Threatening'
+		dataType: boolean
+		summarizeBy: none
+		sourceColumn: is_life_threatening
+		displayFolder: Seriousness
+
+	/// Seriousness criterion: hospitalization.
+	column 'Is Hospitalization'
+		dataType: boolean
+		summarizeBy: none
+		sourceColumn: is_hospitalization
+		displayFolder: Seriousness
+
+	/// Seriousness criterion: disability.
+	column 'Is Disabling'
+		dataType: boolean
+		summarizeBy: none
+		sourceColumn: is_disabling
+		displayFolder: Seriousness
+
+	/// Seriousness criterion: congenital anomaly.
+	column 'Is Congenital Anomaly'
+		dataType: boolean
+		summarizeBy: none
+		sourceColumn: is_congenital_anomaly
+		displayFolder: Seriousness
+
+	/// Seriousness criterion: other serious condition.
+	column 'Is Other Serious'
+		dataType: boolean
+		summarizeBy: none
+		sourceColumn: is_other_serious
+		displayFolder: Seriousness
+
+	/// At least one reaction on the report had a fatal outcome.
+	column 'Has Fatal Reaction'
+		dataType: boolean
+		summarizeBy: none
+		sourceColumn: has_fatal_reaction
+		displayFolder: Seriousness
+
+	partition 'Safety Report' = entity
+		mode: directLake
+		source
+			entityName: fact_report
+			schemaName: gold
+			expressionSource: 'DirectLake - fda_adverse_events_lakehouse'

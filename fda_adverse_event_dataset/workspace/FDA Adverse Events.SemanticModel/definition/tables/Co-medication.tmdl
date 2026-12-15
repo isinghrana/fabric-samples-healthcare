@@ -1,0 +1,40 @@
+/// Other drugs on the same report as the selected Drug. For questions about a drug itself, use Drug.
+table 'Co-medication'
+
+	column 'Drug Key'
+		dataType: int64
+		isHidden
+		summarizeBy: none
+		sourceColumn: drug_key
+
+	/// Name of another drug listed on the same report, e.g. METHOTREXATE.
+	column 'Co-medication Name'
+		dataType: string
+		isDefaultLabel
+		summarizeBy: none
+		sourceColumn: drug_name
+
+	/// openFDA brand names of the co-medication, separated by "; ".
+	column 'Brand Names'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: brand_names
+
+	/// Main established pharmacologic class of the co-medication.
+	column 'Pharmacologic Class EPC'
+		dataType: string
+		summarizeBy: none
+		sourceColumn: pharm_class_epc
+
+	/// True for the UNKNOWN placeholder drug. Co-medication measures exclude it.
+	column 'Is Unknown'
+		dataType: boolean
+		summarizeBy: none
+		sourceColumn: is_unknown
+
+	partition 'Co-medication' = entity
+		mode: directLake
+		source
+			entityName: dim_comedication
+			schemaName: gold
+			expressionSource: 'DirectLake - fda_adverse_events_lakehouse'

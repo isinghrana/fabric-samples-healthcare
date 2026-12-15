@@ -1,0 +1,6 @@
+/// Direct Lake connection to fda_adverse_events_lakehouse (schema gold) in workspace hlsfdaadverseeventsdemowus001
+expression 'DirectLake - fda_adverse_events_lakehouse' =
+		let
+		    Source = AzureStorage.DataLake("https://onelake.dfs.fabric.microsoft.com/13e6d67e-3693-4f4a-898b-5d0949b4aa9c/cf5ef8dc-25a3-40c5-b969-736356b758c4", [HierarchicalNavigation=true])
+		in
+		    Source

@@ -1,0 +1,36 @@
+relationship 'Safety Report to Date'
+	fromColumn: 'Safety Report'.'Receive Date Key'
+	toColumn: Date.'Date Key'
+
+relationship 'Report Drug to Safety Report'
+	fromColumn: 'Report Drug'.'Report Key'
+	toColumn: 'Safety Report'.'Report Key'
+
+relationship 'Report Drug to Drug'
+	fromColumn: 'Report Drug'.'Drug Key'
+	toColumn: Drug.'Drug Key'
+
+relationship 'Report Reaction to Safety Report'
+	fromColumn: 'Report Reaction'.'Report Key'
+	toColumn: 'Safety Report'.'Report Key'
+
+relationship 'Report Reaction to Reaction'
+	fromColumn: 'Report Reaction'.'Reaction Key'
+	toColumn: Reaction.'Reaction Key'
+
+relationship 'Report Co-medication to Safety Report'
+	fromColumn: 'Report Co-medication'.'Report Key'
+	toColumn: 'Safety Report'.'Report Key'
+
+relationship 'Report Co-medication to Co-medication'
+	fromColumn: 'Report Co-medication'.'Drug Key'
+	toColumn: 'Co-medication'.'Drug Key'
+
+relationship 'Drug Class Bridge to Pharmacologic Class'
+	fromColumn: 'Drug Class Bridge'.'Pharm Class Key'
+	toColumn: 'Pharmacologic Class'.'Pharm Class Key'
+
+relationship 'Drug Class Bridge to Drug'
+	crossFilteringBehavior: bothDirections
+	fromColumn: 'Drug Class Bridge'.'Drug Key'
+	toColumn: Drug.'Drug Key'
