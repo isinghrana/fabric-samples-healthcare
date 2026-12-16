@@ -31,7 +31,7 @@
 # **Size and run time**
 # - The dataset has about 1,800 files: one folder per quarter since 2004 plus an `all_other` folder.
 # - The zipped files total about 115 GB and the unzipped JSON about 580 GB.
-# - Downloading and unzipping both run as Spark tasks spread across the executors, so the work is shared by every node instead of only the driver. Running it from a pipeline (or as a scheduled notebook run) avoids keeping an interactive session open.
+# - Downloading runs on the driver, with at most 8 files downloading at a time, so openFDA isn't flooded with requests. Unzipping runs as Spark tasks spread across the executors. Running it from a pipeline (or as a scheduled notebook run) avoids keeping an interactive session open.
 # 
 # **How it runs**: this is the first step of the `pl_fda_one_time_build` pipeline (Download Dataset → Load Silver → Build Gold). It writes to the notebook's default lakehouse, which `nb_fda_install` sets when it installs the notebook, so no lakehouse needs to be attached by hand. If no default lakehouse is attached, the notebook stops with an error instead of writing to the driver's local disk.
 # 
@@ -41,7 +41,7 @@
 
 # ## Session size
 # 
-# Like the Silver and Gold notebooks, the session requests a fixed 8 executors (64 cores). Executors can take several minutes to join. The notebook doesn't wait for them: downloads and unzips both run as one Spark task per file, so there are always queued tasks and each executor picks up work as soon as it joins. This must be the first code cell.
+# Like the Silver and Gold notebooks, the session requests a fixed 8 executors (64 cores). The download step runs on the driver and doesn't need them; the unzip step does. Executors can take several minutes to join, usually while the download is still running. The unzip step doesn't wait for them either: it runs one Spark task per file, so there are always queued tasks and each executor picks up work as soon as it joins. This must be the first code cell.
 
 # CELL ********************
 
@@ -68,12 +68,13 @@
 
 # ## Parameters
 # 
-# There is no download concurrency setting: one file is downloaded per executor core (64 at once with 8 executors). openFDA throttling (429/503) is handled by retries with back-off.
+# `p_max_parallel_downloads` sets how many files download at the same time, from 1 to 8 (higher values are lowered to 8). openFDA throttling (429/503) is handled by retries with back-off (Step 2).
 
 # PARAMETERS CELL ********************
 
 p_quarters = ""                  # comma-separated quarters to process, e.g. "2004q1,2025q4,all_other"; empty = every file
 p_overwrite_existing = False     # True re-downloads and re-unzips files that already exist (use when openFDA republishes)
+p_max_parallel_downloads = 8     # files downloaded at the same time, 1-8
 p_download_folder = "fda_ds"
 p_unzip_folder = "fda_ds_unzipped"
 
@@ -128,11 +129,17 @@ DOWNLOAD_DIRECTORY.mkdir(parents=True, exist_ok=True)
 UNZIP_DIRECTORY.mkdir(parents=True, exist_ok=True)
 
 METADATA_URL = "https://api.fda.gov/download.json"
-MAX_RETRIES = 5
+MAX_PARALLEL_DOWNLOADS = min(max(int(param(p_max_parallel_downloads, 8)), 1), 8)
+MAX_RETRIES = 5                          # retries after the first attempt, so up to 6 attempts per file
 CONNECT_TIMEOUT_SECONDS = 30
-READ_TIMEOUT_SECONDS = 300
-DOWNLOAD_CHUNK_SIZE = 8 * 1024 * 1024   # 8 MB
-UNZIP_CHUNK_SIZE = 16 * 1024 * 1024     # 16 MB
+READ_TIMEOUT_SECONDS = 300               # longest wait between chunks, not for the whole file
+DOWNLOAD_CHUNK_SIZE = 8 * 1024 * 1024    # 8 MB
+REQUEST_DELAY_SECONDS = 0.25             # small delay before each request, including retries
+RETRY_WAITS_SECONDS = [5, 10, 20, 40, 60]  # wait before retry 1..5, plus up to 20% jitter
+MAX_RETRY_AFTER_SECONDS = 120            # cap on a server-sent Retry-After
+MAX_CONSECUTIVE_FAILURES = 16            # stop starting new downloads after this many failures in a row
+PROGRESS_INTERVAL_SECONDS = 60
+UNZIP_CHUNK_SIZE = 16 * 1024 * 1024      # 16 MB
 
 
 def format_rate(total_bytes, seconds):
@@ -161,6 +168,7 @@ def summarize(step, results, start, done_status):
 
 print(f"Quarters:           {', '.join(sorted(QUARTERS)) if QUARTERS else 'all'}")
 print(f"Overwrite existing: {OVERWRITE_EXISTING}")
+print(f"Parallel downloads: {MAX_PARALLEL_DOWNLOADS}")
 print(f"Download folder:    {DOWNLOAD_DIRECTORY}")
 print(f"Unzip folder:       {UNZIP_DIRECTORY}")
 
@@ -227,182 +235,303 @@ print(f"Files selected:      {len(download_items):,}  ({sum(i['size_mb'] for i i
 
 # MARKDOWN ********************
 
-# ## Step 2: Download the zip files on the executors
+# ## Step 2: Download the zip files on the driver
 # 
-# Each file is downloaded by its own Spark task, and the tasks are queued largest first (using the sizes in `download.json`) so the biggest files don't finish last. One file downloads per executor core, and executors that join late take tasks from the queue, so every node is used without waiting for the session to reach full size. A slow file only delays its own task:
-# - **One HTTP session per task** with automatic retries. Timeouts, 429 (Too Many Requests) and 5xx errors are retried up to 5 times with exponential back-off, and the server's `Retry-After` header is honoured.
-# - **Streaming in 8 MB chunks**, so a large file is never held in memory.
-# - **Safe writes**: data goes to a `.partial` file that is renamed only after the full file (checked against `Content-Length`) has arrived, so the unzip step never sees a half-downloaded zip.
-# - **Restartable**: files that already exist are skipped unless `p_overwrite_existing` is `True`.
+# Downloading is limited by the network, not the CPU, so it runs on the driver in a pool of `p_max_parallel_downloads` threads (8 by default, never more than 8). Files are queued largest first so the biggest files don't finish last. The zips are written through the driver's `/lakehouse/default` mount.
 # 
-# A task records a failed file instead of failing the whole Spark job. The cell fails at the end if any file could not be downloaded. Re-run it to retry only the failed files.
+# - **Retries with capped waits.** A file gets up to 6 attempts (5 retries). Timeouts, dropped connections, incomplete or damaged downloads and HTTP 408, 425, 429 and 5xx are retried after 5, 10, 20, 40 and 60 seconds (plus a little random jitter). A `Retry-After` header from the server is honoured up to 120 seconds. HTTP 403, 404 and other 4xx errors fail at once. Each request waits 0.25 s first, to spread out requests. Timeouts are 30 s to connect and 300 s between chunks of data.
+# - **Early stop.** If 16 files fail in a row, openFDA is probably throttling or blocking the cluster. No new downloads start, running downloads stop retrying, and the cell fails with a message to run the notebook again later, instead of spending hours on a blocked server.
+# - **Safe writes.** Data streams to a `.partial` file in 8 MB chunks. It is renamed only after its size matches `Content-Length` and it opens as a valid zip, so the unzip step never sees a half-downloaded file.
+# - **Restartable.** A zip that already exists and opens as a valid zip is skipped, unless `p_overwrite_existing` is `True`. A damaged zip is downloaded again. Re-running the notebook downloads only the files that are still missing.
 # 
-# **Status of every file, while it runs.** Spark tasks can't print to this notebook, so each task writes a small status record per file to `Files/fda_ds_download_status/<run ID>/`, and this cell prints each record as it arrives (checked every 20 seconds): the outcome (downloaded, skipped or failed), size, seconds taken, the final HTTP status, the status codes of any retries (for example `429` or `ReadTimeoutError`) and the error. If no file finishes for 5 minutes, it says so. The records stay in the lakehouse, so a run can be examined afterwards.
+# **Status while it runs.** Each file prints a line when it starts and when it finishes (`OK`, `SKIP`, `RETRY` with the reason and the wait, or `FAIL` with the reason). Every 60 seconds a progress line shows how many files are downloading, downloaded, skipped, failed and queued, the GB downloaded, the speed and an estimate of the time left. At the end a summary lists every failed file, and a run log with every file's outcome and attempts is written to `Files/fda_ds_download_status/<run ID>.json`. The cell fails if any file could not be downloaded.
 
 # CELL ********************
 
-def make_http_session():
-    """Create a retry-enabled HTTP session (one per Spark task)."""
-    import requests
-    from requests.adapters import HTTPAdapter
-    from urllib3.util.retry import Retry
+import random
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from email.utils import parsedate_to_datetime
 
-    retry_policy = Retry(
-        total=MAX_RETRIES,
-        connect=MAX_RETRIES,
-        read=MAX_RETRIES,
-        status=MAX_RETRIES,
-        backoff_factor=2,
-        status_forcelist=[408, 425, 429, 500, 502, 503, 504],
-        allowed_methods=frozenset(["GET"]),
-        respect_retry_after_header=True,
-        raise_on_status=False,
-    )
-    session = requests.Session()
-    adapter = HTTPAdapter(max_retries=retry_policy, pool_connections=2, pool_maxsize=2)
-    session.mount("https://", adapter)
-    session.mount("http://", adapter)
-    session.headers.update({"User-Agent": "fabric-samples-healthcare/1.0 (FDA dataset download)"})
-    return session
+RETRYABLE_HTTP_STATUS = {408, 425, 429, 500, 502, 503, 504}
+MAX_ATTEMPTS = MAX_RETRIES + 1
 
 
-def retry_history(response):
-    """Status codes (or error names) of the retries urllib3 made before this response."""
-    retries = getattr(getattr(response, "raw", None), "retries", None)
-    return [h.status or (type(h.error).__name__ if h.error else "?") for h in (retries.history if retries else ())]
+class RetryableError(Exception):
+    def __init__(self, reason, http_status=None, retry_after=None):
+        super().__init__(reason)
+        self.http_status, self.retry_after = http_status, retry_after
 
 
-def download_file(session, item, info):
-    """Stream one file to a .partial file, then rename it once complete. Fills info with HTTP details."""
-    destination_path = item["zip_path"]
-    partial_path = destination_path + ".partial"
+class PermanentError(Exception):
+    def __init__(self, reason, http_status=None):
+        super().__init__(reason)
+        self.http_status = http_status
 
-    if not OVERWRITE_EXISTING and os.path.exists(destination_path) and os.path.getsize(destination_path) > 0:
-        return "skipped", os.path.getsize(destination_path)
 
-    if os.path.exists(partial_path):
-        os.remove(partial_path)
+def utc_now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
+
+def is_valid_zip(path):
+    """True if the file opens as a zip with at least one entry. Reads only the index at the end of the file."""
     try:
-        with session.get(item["url"], stream=True, timeout=(CONNECT_TIMEOUT_SECONDS, READ_TIMEOUT_SECONDS),
-                         allow_redirects=True) as response:
-            info["http_status"], info["retries"] = response.status_code, retry_history(response)
-            response.raise_for_status()
-            expected_size = response.headers.get("Content-Length")
-            expected_size = int(expected_size) if expected_size else None
-
-            downloaded_size = 0
-            with open(partial_path, "wb") as output_file:
-                for chunk in response.iter_content(chunk_size=DOWNLOAD_CHUNK_SIZE):
-                    if chunk:
-                        output_file.write(chunk)
-                        downloaded_size += len(chunk)
-
-            if expected_size is not None and downloaded_size != expected_size:
-                raise IOError(f"Incomplete download: expected {expected_size:,} bytes, received {downloaded_size:,}")
-
-        os.replace(partial_path, destination_path)
-        return "downloaded", downloaded_size
+        with zipfile.ZipFile(path) as zip_ref:
+            return len(zip_ref.infolist()) > 0
     except Exception:
-        if os.path.exists(partial_path):
-            os.remove(partial_path)
-        raise
+        return False
 
 
-def write_status(record):
-    """Write one file's status record for the driver to print; never fail the download over it."""
+def retry_after_seconds(response):
+    """Seconds from a Retry-After header (a number or an HTTP date), or None."""
+    value = response.headers.get("Retry-After")
+    if not value:
+        return None
     try:
-        with open(os.path.join(STATUS_DIRECTORY, record["file"] + ".json"), "w") as status_file:
-            json.dump(record, status_file)
-    except Exception:
+        return max(0.0, float(value))
+    except ValueError:
+        try:
+            return max(0.0, (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds())
+        except Exception:
+            return None
+
+
+_thread_state = threading.local()
+
+
+def http_session():
+    """One requests session per download thread."""
+    if not hasattr(_thread_state, "session"):
+        session = requests.Session()
+        session.headers.update({"User-Agent": "fabric-samples-healthcare/1.0 (FDA dataset download)"})
+        _thread_state.session = session
+    return _thread_state.session
+
+
+def describe(error):
+    if isinstance(error, (RetryableError, PermanentError)):
+        return str(error)
+    return f"{type(error).__name__}: {str(error)[:200]}"
+
+
+class DownloadRun:
+    """Shared state of the download threads: counters, status lines, early stop and the run log."""
+
+    def __init__(self, queue):
+        self.queue, self.total = queue, len(queue)
+        self.width = len(str(self.total))
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+        self.counts = {"downloaded": 0, "skipped": 0, "failed": 0, "not started": 0}
+        self.downloaded_bytes = 0
+        self.consecutive_failures = 0
+        self.active = {}          # file name -> start time
+        self.finished = set()     # queue numbers
+        self.records = []
+        self.start = time.time()
+
+    def log(self, number, label, name, detail=""):
+        with self.lock:
+            print(f"{utc_now()[11:]}  [{number:>{self.width}}/{self.total}]  {label:<5}  {name:<45}  {detail}", flush=True)
+
+    def finish(self, number, record):
+        with self.lock:
+            self.active.pop(record["file"], None)
+            self.finished.add(number)
+            self.records.append(record)
+            self.counts[record["status"]] += 1
+            if record["status"] == "downloaded":
+                self.downloaded_bytes += record["bytes"]
+                self.consecutive_failures = 0
+            elif record["status"] == "failed" and not self.stop.is_set():
+                self.consecutive_failures += 1
+                if self.consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+                    self.stop.set()
+                    print(f"{utc_now()[11:]}  STOP: {self.consecutive_failures} files failed in a row. openFDA appears to "
+                          "be throttling or blocking this cluster; no new downloads will start.", flush=True)
+
+    def progress(self):
+        with self.lock:
+            elapsed = time.time() - self.start
+            rate = self.downloaded_bytes / elapsed if elapsed > 0 else 0
+            queued = self.total - len(self.finished) - len(self.active)
+            remaining_mb = sum(item["size_mb"] for n, item in enumerate(self.queue, 1) if n not in self.finished)
+            eta = f"~{remaining_mb * 1024**2 / rate / 60:,.0f} min left" if rate > 0 else "time left unknown"
+            longest = ""
+            if self.active:
+                name, started = min(self.active.items(), key=lambda kv: kv[1])
+                longest = f" (longest: {name} {(time.time() - started) / 60:.1f} min)"
+            print(f"{utc_now()[11:]}  PROGRESS  downloading {len(self.active)}{longest} | downloaded {self.counts['downloaded']:,}  "
+                  f"skipped {self.counts['skipped']:,}  failed {self.counts['failed']:,}  queued {queued:,} | "
+                  f"{self.downloaded_bytes / 1024**3:,.2f} GB  {rate / 1024**2:,.1f} MB/s  {eta}", flush=True)
+
+
+def attempt_download(item, partial_path):
+    """One HTTP attempt: stream the file to partial_path and check it. Returns (http_status, bytes)."""
+    time.sleep(REQUEST_DELAY_SECONDS)
+    with http_session().get(item["url"], stream=True, timeout=(CONNECT_TIMEOUT_SECONDS, READ_TIMEOUT_SECONDS),
+                            allow_redirects=True) as response:
+        status = response.status_code
+        if status in RETRYABLE_HTTP_STATUS:
+            raise RetryableError(f"HTTP {status}", status, retry_after_seconds(response))
+        if status >= 400:
+            raise PermanentError(f"HTTP {status}", status)
+        expected_size = response.headers.get("Content-Length")
+        expected_size = int(expected_size) if expected_size else None
+
+        received = 0
+        with open(partial_path, "wb") as output_file:
+            for chunk in response.iter_content(chunk_size=DOWNLOAD_CHUNK_SIZE):
+                if chunk:
+                    output_file.write(chunk)
+                    received += len(chunk)
+
+    if expected_size is not None and received != expected_size:
+        raise RetryableError(f"incomplete download: {received:,} of {expected_size:,} bytes", status)
+    if not is_valid_zip(partial_path):
+        raise RetryableError("downloaded file is not a valid zip", status)
+    return status, received
+
+
+def remove_if_exists(path):
+    try:
+        os.remove(path)
+    except FileNotFoundError:
         pass
 
 
-def download_partition(items):
-    """Spark task: download the file(s) in one partition, returning (file, status, bytes, error) for each."""
-    import socket
-    session = make_http_session()
-    results = []
-    for item in items:
-        info, started, error_text = {"http_status": None, "retries": []}, time.time(), None
-        try:
-            status, size = download_file(session, item, info)
-        except Exception as error:
-            status, size, error_text = "failed", 0, repr(error)[:500]
-            response = getattr(error, "response", None)
-            if response is not None:
-                info["http_status"], info["retries"] = response.status_code, retry_history(response)
-        results.append((item["zip_name"], status, size, error_text))
-        write_status({"file": item["zip_name"], "status": status, "mb": round(size / 1024**2, 1),
-                      "seconds": round(time.time() - started, 1), "http_status": info["http_status"],
-                      "retries": info["retries"], "error": error_text, "host": socket.gethostname(),
-                      "finished_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")})
-    return results
-
-
-def print_new_statuses(printed, total):
-    """Print the status records that arrived since the last call, oldest first. Returns how many were printed."""
+def download_one(run, number, item):
+    """Download one file with retries; never raises. Returns the file's run-log record."""
+    name, zip_path = item["zip_name"], item["zip_path"]
+    partial_path = zip_path + ".partial"
+    record = {"file": name, "status": None, "bytes": 0, "seconds": 0.0, "http_status": None,
+              "attempts": [], "error": None, "finished_utc": None}
+    started = time.time()
     try:
-        names = {f.name for f in notebookutils.fs.ls(STATUS_FOLDER) if f.name.endswith(".json")} - printed
-    except Exception:
-        return 0
-    records = []
-    for name in names:
-        try:
-            with open(os.path.join(STATUS_DIRECTORY, name)) as status_file:
-                records.append(json.load(status_file))
-            printed.add(name)
-        except Exception:
-            pass   # not fully visible yet; picked up on the next check
-    first = len(printed) - len(records) + 1
-    for number, record in enumerate(sorted(records, key=lambda r: r["finished_utc"]), start=first):
-        retries = f"  retries {record['retries']}" if record["retries"] else ""
-        error = f"  {record['error']}" if record["error"] else ""
-        http = record["http_status"] if record["http_status"] is not None else "-"
-        print(f"{number:>5}/{total}  {record['finished_utc'][11:]}  "
-              f"{record['status']:<10}  {record['file']:<45}  {record['mb']:>7.1f} MB  {record['seconds']:>7.1f} s  "
-              f"HTTP {http}{retries}{error}")
-    return len(records)
+        if run.stop.is_set():
+            record["status"], record["error"] = "not started", "early stop"
+            return record
+
+        remove_if_exists(partial_path)
+        if os.path.exists(zip_path) and not OVERWRITE_EXISTING:
+            if is_valid_zip(zip_path):
+                record["status"], record["bytes"] = "skipped", os.path.getsize(zip_path)
+                run.log(number, "SKIP", name, "already downloaded")
+                return record
+            run.log(number, "REDO", name, "existing zip is damaged; downloading it again")
+            remove_if_exists(zip_path)
+
+        with run.lock:
+            run.active[name] = started
+        run.log(number, "START", name, f"({item['size_mb']:,.1f} MB)")
+
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            attempt_started = time.time()
+            try:
+                http_status, size = attempt_download(item, partial_path)
+                os.replace(partial_path, zip_path)
+                record["attempts"].append({"attempt": attempt, "http_status": http_status, "error": None,
+                                           "seconds": round(time.time() - attempt_started, 1)})
+                seconds = time.time() - started
+                record.update(status="downloaded", bytes=size, http_status=http_status)
+                run.log(number, "OK", name, f"{size / 1024**2:,.1f} MB  {seconds:,.1f} s  "
+                                            f"{size / 1024**2 / max(seconds, 0.001):,.1f} MB/s"
+                                            + (f"  after {attempt} attempts" if attempt > 1 else ""))
+                return record
+            except Exception as error:
+                remove_if_exists(partial_path)
+                reason = describe(error)
+                http_status = getattr(error, "http_status", None)
+                record["attempts"].append({"attempt": attempt, "http_status": http_status, "error": reason,
+                                           "seconds": round(time.time() - attempt_started, 1)})
+                record.update(http_status=http_status, error=reason)
+                retryable = isinstance(error, (RetryableError, requests.RequestException, OSError))
+                if not retryable or attempt == MAX_ATTEMPTS or run.stop.is_set():
+                    why = ("not retried" if not retryable else
+                           "early stop" if run.stop.is_set() and attempt < MAX_ATTEMPTS else f"after {attempt} attempts")
+                    record["status"] = "failed"
+                    run.log(number, "FAIL", name, f"{why}: {reason}")
+                    return record
+                retry_after = getattr(error, "retry_after", None)
+                if retry_after is not None:
+                    pause = min(retry_after, MAX_RETRY_AFTER_SECONDS)
+                else:
+                    base = RETRY_WAITS_SECONDS[min(attempt, len(RETRY_WAITS_SECONDS)) - 1]
+                    pause = base * (1 + random.uniform(0, 0.2))
+                run.log(number, "RETRY", name, f"attempt {attempt + 1}/{MAX_ATTEMPTS} in {pause:.0f} s: {reason}")
+                if run.stop.wait(pause):
+                    record["status"] = "failed"
+                    run.log(number, "FAIL", name, f"early stop: {reason}")
+                    return record
+    except Exception as error:
+        record["status"], record["error"] = "failed", describe(error)
+        run.log(number, "FAIL", name, record["error"])
+        return record
+    finally:
+        record["seconds"] = round(time.time() - started, 1)
+        record["finished_utc"] = utc_now()
+        run.finish(number, record)
 
 
-# One partition (task) per file, largest first: Spark launches lower partition numbers first.
+def write_run_log(run):
+    """Write the run's settings, counts and per-file records to the lakehouse; never fail the cell over it."""
+    log_path = LAKEHOUSE_ROOT / "fda_ds_download_status" / f"{RUN_ID}.json"
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with run.lock:
+            content = {"run_id": RUN_ID, "started_utc": RUN_ID, "finished_utc": utc_now(),
+                       "settings": {"max_parallel_downloads": MAX_PARALLEL_DOWNLOADS, "max_retries": MAX_RETRIES,
+                                    "connect_timeout_seconds": CONNECT_TIMEOUT_SECONDS,
+                                    "read_timeout_seconds": READ_TIMEOUT_SECONDS,
+                                    "retry_waits_seconds": RETRY_WAITS_SECONDS,
+                                    "max_consecutive_failures": MAX_CONSECUTIVE_FAILURES,
+                                    "overwrite_existing": OVERWRITE_EXISTING},
+                       "counts": dict(run.counts), "downloaded_bytes": run.downloaded_bytes,
+                       "early_stop": run.stop.is_set(), "files": sorted(run.records, key=lambda r: r["file"])}
+        with open(log_path, "w") as log_file:
+            json.dump(content, log_file, indent=1)
+        print(f"Run log: Files/fda_ds_download_status/{RUN_ID}.json")
+    except Exception as error:
+        print(f"Could not write the run log: {describe(error)}")
+
+
 download_queue = sorted(download_items, key=lambda i: i["size_mb"], reverse=True)
-
 RUN_ID = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-STATUS_FOLDER = f"Files/fda_ds_download_status/{RUN_ID}"
-STATUS_DIRECTORY = str(LAKEHOUSE_ROOT / "fda_ds_download_status" / RUN_ID)
-os.makedirs(STATUS_DIRECTORY, exist_ok=True)
-print(f"Status records: {STATUS_FOLDER}")
-print(f"{'#':>5}/{len(download_queue)}  time UTC  {'status':<10}  {'file':<45}  {'size':>10}  {'time':>9}  HTTP")
+run = DownloadRun(download_queue)
+print(f"Downloading {len(download_queue):,} files, {MAX_PARALLEL_DOWNLOADS} at a time (run {RUN_ID})")
 
-outcome = {}
+pool = ThreadPoolExecutor(max_workers=MAX_PARALLEL_DOWNLOADS, thread_name_prefix="download")
+try:
+    pending = {pool.submit(download_one, run, number, item) for number, item in enumerate(download_queue, start=1)}
+    next_progress = time.time() + PROGRESS_INTERVAL_SECONDS
+    while pending:
+        _, pending = wait(pending, timeout=max(1, next_progress - time.time()), return_when=FIRST_COMPLETED)
+        if pending and time.time() >= next_progress:
+            run.progress()
+            next_progress = time.time() + PROGRESS_INTERVAL_SECONDS
+except BaseException:
+    run.stop.set()   # cell cancelled: queued files return at once and running files stop retrying
+    raise
+finally:
+    pool.shutdown(wait=False, cancel_futures=True)
+    write_run_log(run)
 
-
-def run_download():
-    try:
-        sc.setJobDescription(f"Download {len(download_queue):,} openFDA files")
-        outcome["results"] = sc.parallelize(download_queue, len(download_queue)).mapPartitions(download_partition).collect()
-    except BaseException as error:
-        outcome["error"] = error
-
-
-start = time.time()
-worker = threading.Thread(target=run_download, daemon=True)
-worker.start()
-printed, last_progress = set(), time.time()
-while worker.is_alive():
-    worker.join(timeout=20)
-    if print_new_statuses(printed, len(download_queue)):
-        last_progress = time.time()
-    elif time.time() - last_progress > 300:
-        print(f"      ... {len(printed):,}/{len(download_queue):,} finished; no file has finished in the last "
-              f"{(time.time() - last_progress) / 60:.0f} minutes")
-        last_progress = time.time()
-print_new_statuses(printed, len(download_queue))
-if "error" in outcome:
-    raise outcome["error"]
-download_results = outcome["results"]
-summarize("Download", download_results, start, "downloaded")
+elapsed = time.time() - run.start
+print("\nDownload summary")
+print(f"Downloaded:  {run.counts['downloaded']:,}  ({format_rate(run.downloaded_bytes, elapsed)})")
+print(f"Skipped:     {run.counts['skipped']:,}")
+print(f"Failed:      {run.counts['failed']:,}")
+print(f"Not started: {run.counts['not started']:,}")
+failures = sorted((r for r in run.records if r["status"] == "failed"), key=lambda r: r["file"])
+for record in failures[:50]:
+    print(f"- {record['file']}: {record['error']} ({len(record['attempts'])} attempt(s))")
+if len(failures) > 50:
+    print(f"- ... and {len(failures) - 50:,} more; see the run log")
+if run.stop.is_set():
+    raise RuntimeError(f"Stopped early after {MAX_CONSECUTIVE_FAILURES} failures in a row: openFDA appears to be "
+                       "throttling or blocking this cluster. Run the notebook again later; downloaded files are kept "
+                       "and skipped.")
+if failures:
+    raise RuntimeError(f"{len(failures)} file(s) failed to download; re-run the notebook to retry only those files")
 
 # METADATA ********************
 

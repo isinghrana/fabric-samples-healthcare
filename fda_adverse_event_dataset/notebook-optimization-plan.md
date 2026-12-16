@@ -3,6 +3,8 @@
 > **Scope:** the download notebook (`nb_fda_00_download_dataset`), which is most of this plan (§1–§5), and the session settings of the download, Silver and Gold notebooks (§6).
 >
 > **Status:** Proposed, not yet implemented. Based on the run in workspace `hlsfdaadverseeventsdemowus002` (pipeline run `65d39dd2-0000-4da5-b938-5e50c92de690`, Spark application `application_1797298397246_0001`), analysed at 03:25 UTC on 2026-12-15.
+>
+> **Update:** the download step has been reworked as described in [download-notebook-plan.md](download-notebook-plan.md): at most 8 downloads at a time from the driver, capped retries, an early stop and live status. That replaces P0-1, P0-3 and P1-3 below.
 
 ---
 
