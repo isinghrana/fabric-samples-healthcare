@@ -1,6 +1,18 @@
 # Download notebook optimization plan
 
-> **Status:** implemented and tested in Fabric, then revised (§0).
+> **Status:** superseded. The download notebook was rewritten to follow the original sample notebook (see "Revision 2" below). The rest of this plan is kept as history.
+>
+> ## Revision 2 (2026-12-16): back to the original sample's download approach
+>
+> Every retry in the runs with 8, 4 and 1 parallel downloads was an immediate HTTP 429 from openFDA's download host (S3 behind CloudFront), and no file ever succeeded on a retry. The original sample notebook (`analytics-bi-largecomplex-jsondataset/01-FDA-Download-DrugEvent-Dataset.ipynb`) has always run reliably, so `nb_fda_00_download_dataset` now downloads the same way: a plain `requests.get` per file, one at a time, in `download.json` order, with the default User-Agent, no shared session, no streaming and no retries. It adds:
+> - a status line per file (`DOWNLOAD`, `OK`, `SKIP`, `REDO`, `FAILED` with the HTTP status or error) and a summary
+> - skipping zips that already exist and open as valid zips
+> - a non-200 response reported as failed instead of being saved as a zip, and `.partial` files renamed only when complete
+> - unzipping on 8 driver threads, with the session reduced to 1 executor
+>
+> The run-log JSON, early stop and retry loop described below were removed.
+>
+> **Earlier status:** implemented and tested in Fabric, then revised (§0).
 >
 > ## 0. Revision (2026-12-16): sequential download, unzip on driver threads
 >

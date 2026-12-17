@@ -31,17 +31,17 @@
 # **Size and run time**
 # - The dataset has about 1,800 files: one folder per quarter since 2004 plus an `all_other` folder.
 # - The zipped files total about 115 GB and the unzipped JSON about 580 GB.
-# - Everything runs on the driver. Files download one at a time, because parallel downloads from Fabric get throttled by openFDA. Unzipping runs 8 files at a time on driver threads. Running it from a pipeline (or as a scheduled notebook run) avoids keeping an interactive session open.
+# - The download follows the original sample notebook (`analytics-bi-largecomplex-jsondataset/01-FDA-Download-DrugEvent-Dataset.ipynb`), which has always run reliably: **one plain HTTP request per file, one file at a time, in the order openFDA lists them**. Unzipping then runs 8 files at a time on the driver.
 # 
-# **How it runs**: this is the first step of the `pl_fda_one_time_build` pipeline (Download Dataset → Load Silver → Build Gold). It writes to the notebook's default lakehouse, which `nb_fda_install` sets when it installs the notebook, so no lakehouse needs to be attached by hand. If no default lakehouse is attached, the notebook stops with an error instead of writing to the driver's local disk.
+# **How it runs**: this is the first step of the `pl_fda_one_time_build` pipeline (Download Dataset → Load Silver → Build Gold). It writes to the notebook's default lakehouse, which `nb_fda_install` sets when it installs the notebook, so no lakehouse needs to be attached by hand.
 # 
-# **Re-running is safe**: files that are already downloaded or unzipped are skipped, and incomplete files from an interrupted run are cleaned up and redone.
+# **Re-running is safe**: zips that are already downloaded and JSON files that are already unzipped are skipped, so a re-run only does the work that is missing.
 
 # MARKDOWN ********************
 
 # ## Session size
 # 
-# The download and unzip steps both run on the driver and don't use Spark executors, so the session is kept as small as possible: one executor, the minimum a session can have, with a Medium (8-core, 56 GB) driver. This must be the first code cell.
+# Downloading and unzipping both run on the driver and don't use Spark executors, so the session is kept as small as possible: one executor, the minimum a session can have, with a Medium (8-core, 56 GB) driver. This must be the first code cell.
 
 # CELL ********************
 
@@ -67,8 +67,6 @@
 # MARKDOWN ********************
 
 # ## Parameters
-# 
-# Files download one at a time; openFDA throttling (429/503) and dropped connections are handled by retries (Step 2).
 
 # PARAMETERS CELL ********************
 
@@ -92,12 +90,12 @@ p_unzip_folder = "fda_ds_unzipped"
 
 # CELL ********************
 
-import json
 import os
 import shutil
 import threading
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
@@ -128,16 +126,22 @@ DOWNLOAD_DIRECTORY.mkdir(parents=True, exist_ok=True)
 UNZIP_DIRECTORY.mkdir(parents=True, exist_ok=True)
 
 METADATA_URL = "https://api.fda.gov/download.json"
-MAX_PARALLEL_DOWNLOADS = 1               # sequential: parallel downloads get throttled by openFDA
-MAX_PARALLEL_UNZIPS = 8                  # unzip threads on the driver
-MAX_RETRIES = 4                          # retries after the first attempt, so up to 5 attempts per file
-CONNECT_TIMEOUT_SECONDS = 30
-READ_TIMEOUT_SECONDS = 300               # longest wait between chunks, not for the whole file
-DOWNLOAD_CHUNK_SIZE = 8 * 1024 * 1024    # 8 MB
-RETRY_WAIT_SECONDS = 10                  # wait before each retry; the next file starts right away after a success
-MAX_CONSECUTIVE_FAILURES = 16            # stop starting new downloads after this many failures in a row
-PROGRESS_INTERVAL_SECONDS = 60
+DOWNLOAD_TIMEOUT_SECONDS = (30, 600)     # connect, and longest wait for data; only stops a hung request
+MAX_PARALLEL_UNZIPS = 8
 UNZIP_CHUNK_SIZE = 16 * 1024 * 1024      # 16 MB
+
+
+def utc_time():
+    return datetime.now(timezone.utc).strftime("%H:%M:%S")
+
+
+def is_valid_zip(path):
+    """True if the file opens as a zip with at least one entry. Reads only the index at the end of the file."""
+    try:
+        with zipfile.ZipFile(path) as zip_ref:
+            return len(zip_ref.infolist()) > 0
+    except Exception:
+        return False
 
 
 def format_rate(total_bytes, seconds):
@@ -146,27 +150,8 @@ def format_rate(total_bytes, seconds):
     return f"{gb:,.1f} GB in {seconds / 60:,.1f} min ({mb_per_second:,.0f} MB/s)"
 
 
-def summarize(step, results, start, done_status):
-    """Print counts and throughput for one step; fail the notebook if any file failed."""
-    counts = {}
-    for _, status, _, _ in results:
-        counts[status] = counts.get(status, 0) + 1
-    done_bytes = sum(size for _, status, size, _ in results if status == done_status)
-    failures = [(name, error) for name, status, _, error in results if status == "failed"]
-
-    print(f"\n{step} summary")
-    print(f"{done_status.capitalize():<11} {counts.get(done_status, 0):,}  ({format_rate(done_bytes, time.time() - start)})")
-    print(f"Skipped:    {counts.get('skipped', 0):,}")
-    print(f"Failed:     {len(failures):,}")
-    if failures:
-        for name, error in failures[:20]:
-            print(f"- {name}: {error}")
-        raise RuntimeError(f"{len(failures)} file(s) failed in the {step.lower()} step; re-run the notebook to retry them")
-
-
 print(f"Quarters:           {', '.join(sorted(QUARTERS)) if QUARTERS else 'all'}")
 print(f"Overwrite existing: {OVERWRITE_EXISTING}")
-print(f"Parallel unzips:     {MAX_PARALLEL_UNZIPS}")
 print(f"Download folder:    {DOWNLOAD_DIRECTORY}")
 print(f"Unzip folder:       {UNZIP_DIRECTORY}")
 
@@ -187,7 +172,7 @@ print(f"Unzip folder:       {UNZIP_DIRECTORY}")
 
 # CELL ********************
 
-response = requests.get(METADATA_URL, timeout=(CONNECT_TIMEOUT_SECONDS, READ_TIMEOUT_SECONDS))
+response = requests.get(METADATA_URL, timeout=DOWNLOAD_TIMEOUT_SECONDS)
 response.raise_for_status()
 download_metadata_json = response.json()
 
@@ -235,278 +220,69 @@ print(f"Files selected:      {len(download_items):,}  ({sum(i['size_mb'] for i i
 
 # ## Step 2: Download the zip files, one at a time
 # 
-# Files download one at a time on the driver, largest first. Parallel downloads from the Fabric cluster were throttled by openFDA, so the notebook trades speed for reliability. The zips are written through the driver's `/lakehouse/default` mount.
+# Same approach as the original sample notebook: a plain `requests.get` per file, one file at a time, in the order `download.json` lists them, with the whole response read before it is written. Compared with the original:
+# - **Clear status for every file**: a line when the download starts, then `OK` with size, time and speed, `SKIP` if it is already downloaded, or `FAILED` with the HTTP status or error.
+# - **Already-downloaded files are skipped**: a zip that exists and opens as a valid zip isn't downloaded again (unless `p_overwrite_existing` is `True`); a damaged one is downloaded again.
+# - **Errors are caught**: a non-200 response is reported as failed instead of being saved as a zip, and the loop moves on to the next file. Files are written to a `.partial` file and renamed when complete, so a stopped run never leaves a half-written zip.
 # 
-# - **Retries.** A file gets up to 5 attempts (4 retries), 10 seconds apart. Timeouts, dropped connections, incomplete or damaged downloads and HTTP 408, 425, 429 and 5xx are retried. HTTP 403, 404 and other 4xx errors fail at once. After a successful download the next file starts right away. Timeouts are 30 s to connect and 300 s between chunks of data.
-# - **Early stop.** If 16 files fail in a row, openFDA is probably throttling or blocking the cluster. No new downloads start and the cell fails with a message to run the notebook again later, instead of spending hours on a blocked server.
-# - **Safe writes.** Data streams to a `.partial` file in 8 MB chunks. It is renamed only after its size matches `Content-Length` and it opens as a valid zip, so the unzip step never sees a half-downloaded file.
-# - **Restartable.** A zip that already exists and opens as a valid zip is skipped, unless `p_overwrite_existing` is `True`. A damaged zip is downloaded again. Re-running the notebook downloads only the files that are still missing.
-# 
-# **Status while it runs.** Each file prints a line when it starts and when it finishes (`OK`, `SKIP`, `RETRY` with the reason and the wait, or `FAIL` with the reason). Every 60 seconds a progress line shows the file being downloaded and how many files are downloaded, skipped, failed and queued, the GB downloaded, the speed and an estimate of the time left. At the end a summary lists every failed file, and a run log with every file's outcome and attempts is written to `Files/fda_ds_download_status/<run ID>.json`. The cell fails if any file could not be downloaded.
+# There are no retries: failed files are listed at the end, and re-running the notebook downloads only the files that are still missing. The unzip step still runs for every file that was downloaded; the notebook fails at the end (Step 4) if any file is missing.
 
 # CELL ********************
 
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+download_counts = {"downloaded": 0, "skipped": 0, "failed": 0}
+download_failures = []
+downloaded_bytes = 0
+total = len(download_items)
+width = len(str(total))
+download_start = time.time()
+print(f"Downloading {total:,} files, one at a time")
 
-RETRYABLE_HTTP_STATUS = {408, 425, 429, 500, 502, 503, 504}
-MAX_ATTEMPTS = MAX_RETRIES + 1
-
-
-class RetryableError(Exception):
-    def __init__(self, reason, http_status=None):
-        super().__init__(reason)
-        self.http_status = http_status
-
-
-class PermanentError(Exception):
-    def __init__(self, reason, http_status=None):
-        super().__init__(reason)
-        self.http_status = http_status
-
-
-def utc_now():
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-
-
-def is_valid_zip(path):
-    """True if the file opens as a zip with at least one entry. Reads only the index at the end of the file."""
-    try:
-        with zipfile.ZipFile(path) as zip_ref:
-            return len(zip_ref.infolist()) > 0
-    except Exception:
-        return False
-
-
-_thread_state = threading.local()
-
-
-def http_session():
-    """One requests session per download thread."""
-    if not hasattr(_thread_state, "session"):
-        session = requests.Session()
-        session.headers.update({"User-Agent": "fabric-samples-healthcare/1.0 (FDA dataset download)"})
-        _thread_state.session = session
-    return _thread_state.session
-
-
-def describe(error):
-    if isinstance(error, (RetryableError, PermanentError)):
-        return str(error)
-    return f"{type(error).__name__}: {str(error)[:200]}"
-
-
-class DownloadRun:
-    """Shared state of the download threads: counters, status lines, early stop and the run log."""
-
-    def __init__(self, queue):
-        self.queue, self.total = queue, len(queue)
-        self.width = len(str(self.total))
-        self.lock = threading.Lock()
-        self.stop = threading.Event()
-        self.counts = {"downloaded": 0, "skipped": 0, "failed": 0, "not started": 0}
-        self.downloaded_bytes = 0
-        self.consecutive_failures = 0
-        self.active = {}          # file name -> start time
-        self.finished = set()     # queue numbers
-        self.records = []
-        self.start = time.time()
-
-    def log(self, number, label, name, detail=""):
-        with self.lock:
-            print(f"{utc_now()[11:]}  [{number:>{self.width}}/{self.total}]  {label:<5}  {name:<45}  {detail}", flush=True)
-
-    def finish(self, number, record):
-        with self.lock:
-            self.active.pop(record["file"], None)
-            self.finished.add(number)
-            self.records.append(record)
-            self.counts[record["status"]] += 1
-            if record["status"] == "downloaded":
-                self.downloaded_bytes += record["bytes"]
-                self.consecutive_failures = 0
-            elif record["status"] == "failed" and not self.stop.is_set():
-                self.consecutive_failures += 1
-                if self.consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
-                    self.stop.set()
-                    print(f"{utc_now()[11:]}  STOP: {self.consecutive_failures} files failed in a row. openFDA appears to "
-                          "be throttling or blocking this cluster; no new downloads will start.", flush=True)
-
-    def progress(self):
-        with self.lock:
-            elapsed = time.time() - self.start
-            rate = self.downloaded_bytes / elapsed if elapsed > 0 else 0
-            queued = self.total - len(self.finished) - len(self.active)
-            remaining_mb = sum(item["size_mb"] for n, item in enumerate(self.queue, 1) if n not in self.finished)
-            eta = f"~{remaining_mb * 1024**2 / rate / 60:,.0f} min left" if rate > 0 else "time left unknown"
-            current = "idle"
-            if self.active:
-                name, started = min(self.active.items(), key=lambda kv: kv[1])
-                current = f"{name} ({(time.time() - started) / 60:.1f} min)"
-            print(f"{utc_now()[11:]}  PROGRESS  now: {current} | downloaded {self.counts['downloaded']:,}  "
-                  f"skipped {self.counts['skipped']:,}  failed {self.counts['failed']:,}  queued {queued:,} | "
-                  f"{self.downloaded_bytes / 1024**3:,.2f} GB  {rate / 1024**2:,.1f} MB/s  {eta}", flush=True)
-
-
-def attempt_download(item, partial_path):
-    """One HTTP attempt: stream the file to partial_path and check it. Returns (http_status, bytes)."""
-    with http_session().get(item["url"], stream=True, timeout=(CONNECT_TIMEOUT_SECONDS, READ_TIMEOUT_SECONDS),
-                            allow_redirects=True) as response:
-        status = response.status_code
-        if status in RETRYABLE_HTTP_STATUS:
-            raise RetryableError(f"HTTP {status}", status)
-        if status >= 400:
-            raise PermanentError(f"HTTP {status}", status)
-        expected_size = response.headers.get("Content-Length")
-        expected_size = int(expected_size) if expected_size else None
-
-        received = 0
-        with open(partial_path, "wb") as output_file:
-            for chunk in response.iter_content(chunk_size=DOWNLOAD_CHUNK_SIZE):
-                if chunk:
-                    output_file.write(chunk)
-                    received += len(chunk)
-
-    if expected_size is not None and received != expected_size:
-        raise RetryableError(f"incomplete download: {received:,} of {expected_size:,} bytes", status)
-    if not is_valid_zip(partial_path):
-        raise RetryableError("downloaded file is not a valid zip", status)
-    return status, received
-
-
-def remove_if_exists(path):
-    try:
-        os.remove(path)
-    except FileNotFoundError:
-        pass
-
-
-def download_one(run, number, item):
-    """Download one file with retries; never raises. Returns the file's run-log record."""
+for number, item in enumerate(download_items, start=1):
     name, zip_path = item["zip_name"], item["zip_path"]
     partial_path = zip_path + ".partial"
-    record = {"file": name, "status": None, "bytes": 0, "seconds": 0.0, "http_status": None,
-              "attempts": [], "error": None, "finished_utc": None}
+    prefix = f"[{number:>{width}}/{total}]"
+
+    if os.path.exists(zip_path) and not OVERWRITE_EXISTING:
+        if is_valid_zip(zip_path):
+            download_counts["skipped"] += 1
+            print(f"{utc_time()}  {prefix}  SKIP     {name}  (already downloaded)")
+            continue
+        print(f"{utc_time()}  {prefix}  REDO     {name}  (existing zip is damaged)")
+
+    print(f"{utc_time()}  {prefix}  DOWNLOAD {name}  ({item['size_mb']:,.1f} MB)")
     started = time.time()
     try:
-        if run.stop.is_set():
-            record["status"], record["error"] = "not started", "early stop"
-            return record
+        r = requests.get(item["url"], allow_redirects=True, timeout=DOWNLOAD_TIMEOUT_SECONDS)
+        if r.status_code != 200:
+            raise RuntimeError(f"HTTP {r.status_code} {r.reason}")
+        with open(partial_path, "wb") as f:
+            f.write(r.content)
+        if not is_valid_zip(partial_path):
+            raise RuntimeError("downloaded file is not a valid zip")
+        os.replace(partial_path, zip_path)
 
-        remove_if_exists(partial_path)
-        if os.path.exists(zip_path) and not OVERWRITE_EXISTING:
-            if is_valid_zip(zip_path):
-                record["status"], record["bytes"] = "skipped", os.path.getsize(zip_path)
-                run.log(number, "SKIP", name, "already downloaded")
-                return record
-            run.log(number, "REDO", name, "existing zip is damaged; downloading it again")
-            remove_if_exists(zip_path)
-
-        with run.lock:
-            run.active[name] = started
-        run.log(number, "START", name, f"({item['size_mb']:,.1f} MB)")
-
-        for attempt in range(1, MAX_ATTEMPTS + 1):
-            attempt_started = time.time()
-            try:
-                http_status, size = attempt_download(item, partial_path)
-                os.replace(partial_path, zip_path)
-                record["attempts"].append({"attempt": attempt, "http_status": http_status, "error": None,
-                                           "seconds": round(time.time() - attempt_started, 1)})
-                seconds = time.time() - started
-                record.update(status="downloaded", bytes=size, http_status=http_status)
-                run.log(number, "OK", name, f"{size / 1024**2:,.1f} MB  {seconds:,.1f} s  "
-                                            f"{size / 1024**2 / max(seconds, 0.001):,.1f} MB/s"
-                                            + (f"  after {attempt} attempts" if attempt > 1 else ""))
-                return record
-            except Exception as error:
-                remove_if_exists(partial_path)
-                reason = describe(error)
-                http_status = getattr(error, "http_status", None)
-                record["attempts"].append({"attempt": attempt, "http_status": http_status, "error": reason,
-                                           "seconds": round(time.time() - attempt_started, 1)})
-                record.update(http_status=http_status, error=reason)
-                retryable = isinstance(error, (RetryableError, requests.RequestException, OSError))
-                if not retryable or attempt == MAX_ATTEMPTS or run.stop.is_set():
-                    why = ("not retried" if not retryable else
-                           "early stop" if run.stop.is_set() and attempt < MAX_ATTEMPTS else f"after {attempt} attempts")
-                    record["status"] = "failed"
-                    run.log(number, "FAIL", name, f"{why}: {reason}")
-                    return record
-                run.log(number, "RETRY", name, f"attempt {attempt + 1}/{MAX_ATTEMPTS} in {RETRY_WAIT_SECONDS} s: {reason}")
-                if run.stop.wait(RETRY_WAIT_SECONDS):
-                    record["status"] = "failed"
-                    run.log(number, "FAIL", name, f"early stop: {reason}")
-                    return record
+        seconds = time.time() - started
+        size = len(r.content)
+        downloaded_bytes += size
+        download_counts["downloaded"] += 1
+        print(f"{utc_time()}  {prefix}  OK       {name}  {size / 1024**2:,.1f} MB in {seconds:,.1f} s "
+              f"({size / 1024**2 / max(seconds, 0.001):,.1f} MB/s)")
     except Exception as error:
-        record["status"], record["error"] = "failed", describe(error)
-        run.log(number, "FAIL", name, record["error"])
-        return record
+        if os.path.exists(partial_path):
+            os.remove(partial_path)
+        reason = str(error)[:300] if isinstance(error, RuntimeError) else f"{type(error).__name__}: {str(error)[:300]}"
+        download_counts["failed"] += 1
+        download_failures.append((name, reason))
+        print(f"{utc_time()}  {prefix}  FAILED   {name}  after {time.time() - started:,.1f} s: {reason}")
     finally:
-        record["seconds"] = round(time.time() - started, 1)
-        record["finished_utc"] = utc_now()
-        run.finish(number, record)
+        r = None   # release the response body before the next file
 
-
-def write_run_log(run):
-    """Write the run's settings, counts and per-file records to the lakehouse; never fail the cell over it."""
-    log_path = LAKEHOUSE_ROOT / "fda_ds_download_status" / f"{RUN_ID}.json"
-    try:
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        with run.lock:
-            content = {"run_id": RUN_ID, "started_utc": RUN_ID, "finished_utc": utc_now(),
-                       "settings": {"max_parallel_downloads": MAX_PARALLEL_DOWNLOADS, "max_retries": MAX_RETRIES,
-                                    "connect_timeout_seconds": CONNECT_TIMEOUT_SECONDS,
-                                    "read_timeout_seconds": READ_TIMEOUT_SECONDS,
-                                    "retry_wait_seconds": RETRY_WAIT_SECONDS,
-                                    "max_consecutive_failures": MAX_CONSECUTIVE_FAILURES,
-                                    "overwrite_existing": OVERWRITE_EXISTING},
-                       "counts": dict(run.counts), "downloaded_bytes": run.downloaded_bytes,
-                       "early_stop": run.stop.is_set(), "files": sorted(run.records, key=lambda r: r["file"])}
-        with open(log_path, "w") as log_file:
-            json.dump(content, log_file, indent=1)
-        print(f"Run log: Files/fda_ds_download_status/{RUN_ID}.json")
-    except Exception as error:
-        print(f"Could not write the run log: {describe(error)}")
-
-
-download_queue = sorted(download_items, key=lambda i: i["size_mb"], reverse=True)
-RUN_ID = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-run = DownloadRun(download_queue)
-print(f"Downloading {len(download_queue):,} files, one at a time (run {RUN_ID})")
-
-pool = ThreadPoolExecutor(max_workers=MAX_PARALLEL_DOWNLOADS, thread_name_prefix="download")
-try:
-    pending = {pool.submit(download_one, run, number, item) for number, item in enumerate(download_queue, start=1)}
-    next_progress = time.time() + PROGRESS_INTERVAL_SECONDS
-    while pending:
-        _, pending = wait(pending, timeout=max(1, next_progress - time.time()), return_when=FIRST_COMPLETED)
-        if pending and time.time() >= next_progress:
-            run.progress()
-            next_progress = time.time() + PROGRESS_INTERVAL_SECONDS
-except BaseException:
-    run.stop.set()   # cell cancelled: queued files return at once and running files stop retrying
-    raise
-finally:
-    pool.shutdown(wait=False, cancel_futures=True)
-    write_run_log(run)
-
-elapsed = time.time() - run.start
 print("\nDownload summary")
-print(f"Downloaded:  {run.counts['downloaded']:,}  ({format_rate(run.downloaded_bytes, elapsed)})")
-print(f"Skipped:     {run.counts['skipped']:,}")
-print(f"Failed:      {run.counts['failed']:,}")
-print(f"Not started: {run.counts['not started']:,}")
-failures = sorted((r for r in run.records if r["status"] == "failed"), key=lambda r: r["file"])
-for record in failures[:50]:
-    print(f"- {record['file']}: {record['error']} ({len(record['attempts'])} attempt(s))")
-if len(failures) > 50:
-    print(f"- ... and {len(failures) - 50:,} more; see the run log")
-if run.stop.is_set():
-    raise RuntimeError(f"Stopped early after {MAX_CONSECUTIVE_FAILURES} failures in a row: openFDA appears to be "
-                       "throttling or blocking this cluster. Run the notebook again later; downloaded files are kept "
-                       "and skipped.")
-if failures:
-    raise RuntimeError(f"{len(failures)} file(s) failed to download; re-run the notebook to retry only those files")
+print(f"Downloaded: {download_counts['downloaded']:,}  ({format_rate(downloaded_bytes, time.time() - download_start)})")
+print(f"Skipped:    {download_counts['skipped']:,}")
+print(f"Failed:     {download_counts['failed']:,}")
+for name, reason in download_failures:
+    print(f"- {name}: {reason}")
 
 # METADATA ********************
 
@@ -517,21 +293,21 @@ if failures:
 
 # MARKDOWN ********************
 
-# ## Step 3: Unzip the files on the driver
+# ## Step 3: Unzip the files, 8 at a time
 # 
-# The zips are unzipped by 8 threads on the driver, largest first so the biggest files don't finish last. Each file prints a line when it's unzipped, skipped or failed.
+# Every zip that is present is unzipped by a pool of 8 threads on the driver, largest first so the biggest files don't finish last. Each file prints a line when it is unzipped, skipped (the JSON already exists) or failed.
 # 
-# Each zip is expected to hold exactly one JSON file. A zip with zero or several files is reported as failed, so a change in the openFDA format is noticed instead of silently loading the wrong file. Extraction streams the JSON in 16 MB chunks, so even files of close to 1 GB are never fully loaded into memory. Like the download, output goes to a `.partial` file that is renamed when complete, and JSON files that already exist are skipped.
+# Each zip is expected to hold exactly one JSON file. A zip with zero or several files is reported as failed, so a change in the openFDA format is noticed instead of silently loading the wrong file. Extraction streams the JSON in 16 MB chunks, so even files of close to 1 GB are never fully loaded into memory. Output goes to a `.partial` file that is renamed when complete.
 
 # CELL ********************
 
 def unzip_file(item):
-    """Extract the single JSON file from one zip, returning (file, status, bytes, error)."""
+    """Extract the single JSON file from one zip, returning (status, bytes, error)."""
     output_path = item["json_path"]
     partial_path = output_path + ".partial"
     try:
         if not OVERWRITE_EXISTING and os.path.exists(output_path) and os.path.getsize(output_path) > 0:
-            return item["zip_name"], "skipped", os.path.getsize(output_path), None
+            return "skipped", os.path.getsize(output_path), None
 
         if os.path.exists(partial_path):
             os.remove(partial_path)
@@ -544,35 +320,41 @@ def unzip_file(item):
                 shutil.copyfileobj(source, destination, length=UNZIP_CHUNK_SIZE)
 
         os.replace(partial_path, output_path)
-        return item["zip_name"], "unzipped", os.path.getsize(output_path), None
+        return "unzipped", os.path.getsize(output_path), None
     except Exception as error:
         if os.path.exists(partial_path):
             os.remove(partial_path)
-        return item["zip_name"], "failed", 0, repr(error)
+        return "failed", 0, repr(error)[:300]
 
 
-unzip_items = sorted(download_items, key=lambda i: i["size_mb"], reverse=True)
-
+unzip_items = sorted((i for i in download_items if os.path.exists(i["zip_path"])), key=lambda i: i["size_mb"], reverse=True)
 unzip_width = len(str(len(unzip_items)))
-unzip_print_lock = threading.Lock()
+print_lock = threading.Lock()
 
 
 def unzip_and_report(number, item):
     started = time.time()
-    result = unzip_file(item)
-    name, status, size, error = result
-    detail = error if error else f"{size / 1024**2:,.1f} MB  {time.time() - started:,.1f} s"
-    with unzip_print_lock:
-        print(f"{utc_now()[11:]}  [{number:>{unzip_width}}/{len(unzip_items)}]  {status.upper():<8}  {name:<45}  {detail}",
+    status, size, error = unzip_file(item)
+    detail = error if error else f"{size / 1024**2:,.1f} MB in {time.time() - started:,.1f} s"
+    with print_lock:
+        print(f"{utc_time()}  [{number:>{unzip_width}}/{len(unzip_items)}]  {status.upper():<8} {item['zip_name']}  {detail}",
               flush=True)
-    return result
+    return item["zip_name"], status, size, error
 
 
 print(f"Unzipping {len(unzip_items):,} files, {MAX_PARALLEL_UNZIPS} at a time")
-start = time.time()
-with ThreadPoolExecutor(max_workers=MAX_PARALLEL_UNZIPS, thread_name_prefix="unzip") as unzip_pool:
-    unzip_results = list(unzip_pool.map(lambda pair: unzip_and_report(*pair), enumerate(unzip_items, start=1)))
-summarize("Unzip", unzip_results, start, "unzipped")
+unzip_start = time.time()
+with ThreadPoolExecutor(max_workers=MAX_PARALLEL_UNZIPS, thread_name_prefix="unzip") as pool:
+    unzip_results = list(pool.map(lambda pair: unzip_and_report(*pair), enumerate(unzip_items, start=1)))
+
+unzip_failures = [(name, error) for name, status, _, error in unzip_results if status == "failed"]
+unzipped_bytes = sum(size for _, status, size, _ in unzip_results if status == "unzipped")
+print("\nUnzip summary")
+print(f"Unzipped: {sum(1 for r in unzip_results if r[1] == 'unzipped'):,}  ({format_rate(unzipped_bytes, time.time() - unzip_start)})")
+print(f"Skipped:  {sum(1 for r in unzip_results if r[1] == 'skipped'):,}")
+print(f"Failed:   {len(unzip_failures):,}")
+for name, error in unzip_failures:
+    print(f"- {name}: {error}")
 
 # METADATA ********************
 
@@ -585,7 +367,7 @@ summarize("Unzip", unzip_results, start, "unzipped")
 
 # ## Step 4: Check the result
 # 
-# Confirms that every selected openFDA file has a zip and a JSON file in the lakehouse and that no `.partial` files were left behind, and reports the total size per folder.
+# Confirms that every selected openFDA file has a zip and a JSON file in the lakehouse and that no `.partial` files were left behind, and reports the total size per folder. The notebook fails here if a download or unzip failed, so the pipeline stops before the Silver load; re-run it to process only the missing files.
 
 # CELL ********************
 
@@ -603,7 +385,8 @@ print(f"Leftover .partial:  {len(leftover_partials):,}")
 
 problems = missing_zips + missing_json + leftover_partials
 if problems:
-    raise RuntimeError(f"Download is incomplete; first problems: {problems[:10]}")
+    raise RuntimeError(f"{len(missing_zips)} zip(s) and {len(missing_json)} JSON file(s) are missing; re-run the notebook "
+                       f"to download and unzip only those. First problems: {problems[:10]}")
 print("\nAll files downloaded and unzipped.")
 
 # METADATA ********************

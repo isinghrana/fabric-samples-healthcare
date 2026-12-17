@@ -4,7 +4,7 @@
 >
 > **Status:** Proposed, not yet implemented. Based on the run in workspace `hlsfdaadverseeventsdemowus002` (pipeline run `65d39dd2-0000-4da5-b938-5e50c92de690`, Spark application `application_1797298397246_0001`), analysed at 03:25 UTC on 2026-12-15.
 >
-> **Update:** the download step has been reworked as described in [download-notebook-plan.md](download-notebook-plan.md): files download one at a time on the driver with retries, an early stop and live status, and unzipping runs on driver threads. That replaces P0-1, P0-3, P1-3 and the download notebook's session settings in §6.
+> **Update:** the download step has been reworked; see [download-notebook-plan.md](download-notebook-plan.md). It now follows the original sample notebook: one plain request per file, one at a time, skipping files already downloaded, with unzipping on driver threads. That replaces P0-1, P0-3, P1-3 and the download notebook's session settings in §6.
 
 ---
 

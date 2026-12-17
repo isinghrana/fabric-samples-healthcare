@@ -8,7 +8,7 @@ This sample builds a medallion lakehouse over the openFDA Drug Adverse Event (FA
 - **Semantic model plan:** [semantic-model-plan.md](./semantic-model-plan.md) designs the Direct Lake model for the Power BI report, Data Agent and Rayfin app
 - **Data dictionary and lineage:** [data-dictionary.md](./data-dictionary.md) lists every Silver and Gold table and column, with its source JSON field or derivation
 - **Fabric items**, in the [workspace/](./workspace) folder. It uses the Fabric Git integration layout (one `<name>.<Type>` folder per item, exported with the Fabric CLI):
-  - [nb_fda_00_download_dataset.Notebook](./workspace/nb_fda_00_download_dataset.Notebook): downloads the openFDA bulk files one at a time and unzips them on 8 driver threads; no Spark executors needed (pipeline step 1)
+  - [nb_fda_00_download_dataset.Notebook](./workspace/nb_fda_00_download_dataset.Notebook): downloads the openFDA bulk files one at a time with plain HTTP requests, like the original sample, skipping files already downloaded, and unzips them on 8 driver threads (pipeline step 1)
   - [nb_fda_01_silver_load.Notebook](./workspace/nb_fda_01_silver_load.Notebook): loads the JSON files into Silver
   - [nb_fda_02_gold_build.Notebook](./workspace/nb_fda_02_gold_build.Notebook): builds Gold from Silver, then refreshes the semantic model
   - [pl_fda_one_time_build.DataPipeline](./workspace/pl_fda_one_time_build.DataPipeline): runs Download Dataset → Load Silver → Build Gold
