@@ -3,16 +3,10 @@
   "sourceWorkspaceId": "13e6d67e-3693-4f4a-898b-5d0949b4aa9c",
   "notebooks": [
     {
-      "name": "nb_fda_00_download_dataset",
-      "folder": "nb_fda_00_download_dataset.Notebook",
-      "sourceItemId": "57116169-e6d1-4148-9c32-b070d596804f",
-      "description": "Downloads and unzips the openFDA drug adverse event bulk files into Files/fda_ds and Files/fda_ds_unzipped"
-    },
-    {
       "name": "nb_fda_01_silver_load",
       "folder": "nb_fda_01_silver_load.Notebook",
       "sourceItemId": "a2e69f1b-3705-4079-83da-6091f88b8380",
-      "description": "Loads the openFDA JSON files (Bronze) into the Silver Delta tables"
+      "description": "Loads the openFDA JSON files (Bronze, a shortcut or external data share in the lakehouse Files section) into the Silver Delta tables"
     },
     {
       "name": "nb_fda_02_gold_build",
@@ -41,7 +35,7 @@
       "name": "pl_fda_one_time_build",
       "folder": "pl_fda_one_time_build.DataPipeline",
       "sourceItemId": "cd59c95e-5dac-4d6c-aa43-95be2aa87ae0",
-      "description": "Download Dataset -> Load Silver -> Build Gold (Build Gold also refreshes the semantic model)"
+      "description": "Load Silver -> Build Gold (Build Gold also refreshes the semantic model)"
     }
   ],
   "runPipeline": "pl_fda_one_time_build"

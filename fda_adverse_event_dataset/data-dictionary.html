@@ -1,5 +1,4 @@
 <!DOCTYPE html>
-<!-- Generated from data-dictionary.md. Edit the Markdown, then regenerate this file. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -55,7 +54,7 @@ nav li a.active { background:#dbe7f3; font-weight:600; }
 </style>
 </head>
 <body>
-<header><h1>FDA Human Drug Adverse Events (FAERS) – Data Dictionary &amp; Lineage</h1><p>Workspace <strong>hlsfdaadverseeventsdemowus001</strong> · Lakehouse <strong>fda_adverse_events_lakehouse</strong> · Silver and Gold schemas · Generated from the notebooks and <code style="color:#fff;background:rgba(255,255,255,.15)">medallion-architecture-plan.md</code></p></header>
+<header><h1>FDA Human Drug Adverse Events (FAERS) – Data Dictionary &amp; Lineage</h1><p>Workspace <strong>hlsfdaadverseeventsdemowus001</strong> · Lakehouse <strong>fda_adverse_events_lakehouse</strong> · Silver and Gold schemas · Generated from the notebooks</p></header>
 <div class="wrap">
 <nav aria-label="Contents"><h4>Overview</h4><ul><li><a href="#overview">Architecture &amp; flow</a></li><li><a href="#source">Source (Bronze)</a></li><li><a href="#relationships">Relationships</a></li></ul><h4>Silver</h4><ul><li><a href="#silver-adverse-event-report">adverse_event_report</a></li><li><a href="#silver-adverse-event-drug">adverse_event_drug</a></li><li><a href="#silver-adverse-event-reaction">adverse_event_reaction</a></li><li><a href="#silver-drug-pharm-class">drug_pharm_class</a></li><li><a href="#silver-load-log">load_log</a></li><li><a href="#silver-dq-log">dq_log</a></li></ul><h4>Gold</h4><ul><li><a href="#gold-dim-date">dim_date</a></li><li><a href="#gold-dim-drug">dim_drug</a></li><li><a href="#gold-dim-reaction">dim_reaction</a></li><li><a href="#gold-dim-country">dim_country</a></li><li><a href="#gold-dim-pharm-class">dim_pharm_class</a></li><li><a href="#gold-bridge-drug-pharm-class">bridge_drug_pharm_class</a></li><li><a href="#gold-fact-report">fact_report</a></li><li><a href="#gold-fact-report-drug">fact_report_drug</a></li><li><a href="#gold-fact-report-reaction">fact_report_reaction</a></li><li><a href="#gold-fact-report-comedication">fact_report_comedication</a></li><li><a href="#gold-dim-comedication">dim_comedication</a></li><li><a href="#gold-agg-report-trend-monthly">agg_report_trend_monthly</a></li><li><a href="#gold-agg-drug-summary">agg_drug_summary</a></li><li><a href="#gold-agg-drug-reaction">agg_drug_reaction</a></li></ul><h4>Reference</h4><ul><li><a href="#drug-identification">Drug identification</a></li><li><a href="#dq">Data quality</a></li><li><a href="#lookups">Code lookups</a></li><li><a href="#disclaimer">Disclaimer</a></li></ul></nav>
 <main>
@@ -65,8 +64,8 @@ nav li a.active { background:#dbe7f3; font-weight:600; }
 
 
 <h2 id="overview">Architecture &amp; table-level lineage</h2>
-<div class="flow"><div class="box bronze"><h4>Bronze (files)</h4><ul><li>Files/fda_ds/*.json.zip</li><li>Files/fda_ds_unzipped/*.json</li><li>1,799 files · ~580 GB · 2004q1–2026q3 + all_other</li></ul></div><div aria-hidden="true" class="arrow">➜</div><div class="box silverb"><h4>Silver · nb_fda_01_silver_load</h4><ul><li>adverse_event_report</li><li>adverse_event_drug</li><li>adverse_event_reaction</li><li>drug_pharm_class</li><li>load_log · dq_log</li></ul></div><div aria-hidden="true" class="arrow">➜</div><div class="box goldb"><h4>Gold · nb_fda_02_gold_build</h4><ul><li>dim_date · dim_drug · dim_reaction · dim_country · dim_pharm_class</li><li>bridge_drug_pharm_class</li><li>fact_report · fact_report_drug · fact_report_reaction</li><li>fact_report_comedication · dim_comedication</li><li>agg_* (4 tables)</li></ul></div><div aria-hidden="true" class="arrow">➜</div><div class="box cons"><h4>Consumers</h4><ul><li>Direct Lake semantic model <strong>FDA Adverse Events</strong> → Power BI report</li><li>Fabric Data Agent (future)</li><li>Rayfin app (future)</li></ul></div></div>
-<p>Orchestrated by pipeline <code>pl_fda_one_time_build</code> (Download Dataset → Load Silver → Build Gold; Build Gold ends by refreshing the semantic model). One-time full load; JSON files act as Bronze, so there are no Bronze tables. All tables are Delta, unpartitioned, V-Ordered, with no array/struct/map columns (Direct Lake, SQL endpoint, Data Agent and Rayfin compatible).</p>
+<div class="flow"><div class="box bronze"><h4>Bronze (files)</h4><ul><li>Unzipped openFDA JSON files in a lakehouse Files folder, e.g. Files/fda_ds_unzipped</li><li>OneLake shortcut or external data share; read in place, not copied</li><li>1,799 files · ~580 GB · 2004q1–2026q3 + all_other</li></ul></div><div aria-hidden="true" class="arrow">➜</div><div class="box silverb"><h4>Silver · nb_fda_01_silver_load</h4><ul><li>adverse_event_report</li><li>adverse_event_drug</li><li>adverse_event_reaction</li><li>drug_pharm_class</li><li>load_log · dq_log</li></ul></div><div aria-hidden="true" class="arrow">➜</div><div class="box goldb"><h4>Gold · nb_fda_02_gold_build</h4><ul><li>dim_date · dim_drug · dim_reaction · dim_country · dim_pharm_class</li><li>bridge_drug_pharm_class</li><li>fact_report · fact_report_drug · fact_report_reaction</li><li>fact_report_comedication · dim_comedication</li><li>agg_* (4 tables)</li></ul></div><div aria-hidden="true" class="arrow">➜</div><div class="box cons"><h4>Consumers</h4><ul><li>Direct Lake semantic model <strong>FDA Adverse Events</strong> → Power BI report</li><li>Fabric Data Agent (future)</li><li>Rayfin app (future)</li></ul></div></div>
+<p>Orchestrated by pipeline <code>pl_fda_one_time_build</code> (Load Silver → Build Gold; Build Gold ends by refreshing the semantic model). One-time full load. The JSON files act as Bronze, so there are no Bronze tables: they sit in a folder in the lakehouse Files section that is a OneLake shortcut or an accepted external data share. The pipeline's <code>p_source_path</code> parameter holds that folder's path; the installer sets it from <code>p_source_folder</code>. All tables are Delta, unpartitioned, V-Ordered, with no array/struct/map columns (Direct Lake, SQL endpoint, Data Agent and Rayfin compatible).</p>
 <div class="info">
 <p><strong>Row counts</strong> are from a full load of all 92 quarter sets (21.05 M reports). Counts for tables that depend on the rule-based <code>drug_name</code> are set by the full build.</p>
 </div>
@@ -172,7 +171,7 @@ nav li a.active { background:#dbe7f3; font-weight:600; }
 </div>
 <h2 class="silver">Silver tables</h2>
 
-<section class="tbl" id="silver-adverse-event-report"><h3>silver.adverse_event_report</h3><dl class="meta"><dt>Grain</dt><dd>One row per safety report (latest version)</dd><dt>Purpose</dt><dd>Report-level facts: dates, report type, seriousness, reporter, patient demographics, and lineage back to the source JSON record.</dd><dt>Upstream</dt><dd>Files/fda_ds_unzipped/*.json → results[]</dd><dt>Keys</dt><dd>safetyreport_id (business key, unique after finalize); _report_uid (technical key to child rows)</dd><dt>Layout</dt><dd>Not partitioned. Z-order: receive_year, safetyreport_id. V-Order.</dd><dt>Rows</dt><dd>21,052,346</dd></dl><table class="cols">
+<section class="tbl" id="silver-adverse-event-report"><h3>silver.adverse_event_report</h3><dl class="meta"><dt>Grain</dt><dd>One row per safety report (latest version)</dd><dt>Purpose</dt><dd>Report-level facts: dates, report type, seriousness, reporter, patient demographics, and lineage back to the source JSON record.</dd><dt>Upstream</dt><dd><code>p_source_path</code>/*.json → results[]</dd><dt>Keys</dt><dd>safetyreport_id (business key, unique after finalize); _report_uid (technical key to child rows)</dd><dt>Layout</dt><dd>Not partitioned. Z-order: receive_year, safetyreport_id. V-Order.</dd><dt>Rows</dt><dd>21,052,346</dd></dl><table class="cols">
 <thead>
 <tr>
 <th>Column</th>
@@ -421,7 +420,7 @@ nav li a.active { background:#dbe7f3; font-weight:600; }
 
 
 
-<section class="tbl" id="silver-adverse-event-drug"><h3>silver.adverse_event_drug</h3><dl class="meta"><dt>Grain</dt><dd>One row per report × drug listed on the report</dd><dt>Purpose</dt><dd>Every drug on each report with its role (suspect, concomitant, interacting), the rule-based drug identity, openFDA enrichment, and use details.</dd><dt>Upstream</dt><dd>Files/fda_ds_unzipped/*.json → results[].patient.drug[]</dd><dt>Keys</dt><dd>safetyreport_id + drug_seq; _report_uid → adverse_event_report</dd><dt>Layout</dt><dd>Not partitioned. Z-order: drug_name, safetyreport_id. V-Order.</dd><dt>Rows</dt><dd>78,346,459</dd></dl><table class="cols">
+<section class="tbl" id="silver-adverse-event-drug"><h3>silver.adverse_event_drug</h3><dl class="meta"><dt>Grain</dt><dd>One row per report × drug listed on the report</dd><dt>Purpose</dt><dd>Every drug on each report with its role (suspect, concomitant, interacting), the rule-based drug identity, openFDA enrichment, and use details.</dd><dt>Upstream</dt><dd><code>p_source_path</code>/*.json → results[].patient.drug[]</dd><dt>Keys</dt><dd>safetyreport_id + drug_seq; _report_uid → adverse_event_report</dd><dt>Layout</dt><dd>Not partitioned. Z-order: drug_name, safetyreport_id. V-Order.</dd><dt>Rows</dt><dd>78,346,459</dd></dl><table class="cols">
 <thead>
 <tr>
 <th>Column</th>
@@ -592,7 +591,7 @@ nav li a.active { background:#dbe7f3; font-weight:600; }
 
 
 
-<section class="tbl" id="silver-adverse-event-reaction"><h3>silver.adverse_event_reaction</h3><dl class="meta"><dt>Grain</dt><dd>One row per report × reaction</dd><dt>Purpose</dt><dd>Each reported reaction as a MedDRA Preferred Term with its outcome.</dd><dt>Upstream</dt><dd>Files/fda_ds_unzipped/*.json → results[].patient.reaction[]</dd><dt>Keys</dt><dd>safetyreport_id + reaction_seq; _report_uid → adverse_event_report</dd><dt>Layout</dt><dd>Not partitioned. Z-order: reaction_pt, safetyreport_id. V-Order.</dd><dt>Rows</dt><dd>63,154,910</dd></dl><table class="cols">
+<section class="tbl" id="silver-adverse-event-reaction"><h3>silver.adverse_event_reaction</h3><dl class="meta"><dt>Grain</dt><dd>One row per report × reaction</dd><dt>Purpose</dt><dd>Each reported reaction as a MedDRA Preferred Term with its outcome.</dd><dt>Upstream</dt><dd><code>p_source_path</code>/*.json → results[].patient.reaction[]</dd><dt>Keys</dt><dd>safetyreport_id + reaction_seq; _report_uid → adverse_event_report</dd><dt>Layout</dt><dd>Not partitioned. Z-order: reaction_pt, safetyreport_id. V-Order.</dd><dt>Rows</dt><dd>63,154,910</dd></dl><table class="cols">
 <thead>
 <tr>
 <th>Column</th>
@@ -655,7 +654,7 @@ nav li a.active { background:#dbe7f3; font-weight:600; }
 
 
 
-<section class="tbl" id="silver-drug-pharm-class"><h3>silver.drug_pharm_class</h3><dl class="meta"><dt>Grain</dt><dd>One row per report × drug × pharmacologic class</dd><dt>Purpose</dt><dd>Pharmacologic classes for each drug, so drugs can be analyzed by class.</dd><dt>Upstream</dt><dd>Files/fda_ds_unzipped/<em>.json → results[].patient.drug[].openfda.pharm_class_</em></dd><dt>Keys</dt><dd>_report_uid + drug_seq + class_type + pharm_class</dd><dt>Layout</dt><dd>Not partitioned. Z-order: pharm_class, safetyreport_id. V-Order.</dd><dt>Rows</dt><dd>96,925,539</dd></dl><table class="cols">
+<section class="tbl" id="silver-drug-pharm-class"><h3>silver.drug_pharm_class</h3><dl class="meta"><dt>Grain</dt><dd>One row per report × drug × pharmacologic class</dd><dt>Purpose</dt><dd>Pharmacologic classes for each drug, so drugs can be analyzed by class.</dd><dt>Upstream</dt><dd><code>p_source_path</code>/*.json → results[].patient.drug[].openfda.pharm_class_*</dd><dt>Keys</dt><dd>_report_uid + drug_seq + class_type + pharm_class</dd><dt>Layout</dt><dd>Not partitioned. Z-order: pharm_class, safetyreport_id. V-Order.</dd><dt>Rows</dt><dd>96,925,539</dd></dl><table class="cols">
 <thead>
 <tr>
 <th>Column</th>
@@ -2072,7 +2071,7 @@ nav li a.active { background:#dbe7f3; font-weight:600; }
 <p><strong>Drug identification.</strong> FAERS has no standardized drug identifier. Each reported drug is named by simple rules: the openFDA generic name that matches the reported active substance, otherwise the shortest openFDA generic name; if openFDA has no match, the reported active substance, otherwise the reported product name; then parenthetical text, strengths, qualifiers such as NOS, and common salt words are removed, and combination products are written as alphabetically sorted ingredients. Placeholder entries such as UNSPECIFIED INGREDIENT or UNKNOWN DRUG are grouped as UNKNOWN, which is excluded from drug-level summaries. No authoritative drug vocabulary such as RxNorm is used. Misspellings, brand names entered as free text, and uncommon entries may appear as separate drugs, so drug-level counts are approximate and intended for demonstration only.</p>
 </div>
 
-<footer>Source: openFDA Drug Adverse Event bulk downloads (<a href="https://open.fda.gov/apis/drug/event/">open.fda.gov/apis/drug/event</a>; field definitions <a href="https://open.fda.gov/fields/drugevent.yaml">drugevent.yaml</a>). See <a href="medallion-architecture-plan.md">medallion-architecture-plan.md</a> for the full design.</footer>
+<footer>Source: openFDA Drug Adverse Event bulk downloads (<a href="https://open.fda.gov/apis/drug/event/">open.fda.gov/apis/drug/event</a>; field definitions <a href="https://open.fda.gov/fields/drugevent.yaml">drugevent.yaml</a>). See the <a href="README.md">README</a> to install the sample.</footer>
 </main>
 </div>
 <script>

@@ -30,7 +30,7 @@
 # | `silver.load_log` / `silver.dq_log` | Per-quarter load status and data-quality counts |
 # 
 # **How it runs**
-# - A pruned explicit schema means only the fields kept in the plan are parsed. NDC, application number, SPL IDs and similar fields are never read.
+# - A pruned explicit schema means only the fields listed in `data-dictionary.html` are parsed. NDC, application number, SPL IDs and similar fields are never read.
 # - Whole quarters are processed in batches of about `p_files_per_batch` files. Each multiline JSON file is parsed by one task, so a batch can use at most one core per file.
 # - The session holds a fixed 8 executors (64 cores), so every batch's read runs fully in parallel instead of waiting for dynamic allocation to scale up.
 # - Writes during the load skip V-Order and Optimize Write. The finalize `OPTIMIZE` rewrites every table once with V-Order and Z-ordering.
@@ -39,9 +39,10 @@
 # - The notebook is restartable: quarters marked `Succeeded` in `load_log` are skipped, and partially loaded quarters are cleaned up before they are retried.
 # - Finalize removes superseded report versions, then runs `OPTIMIZE`/`ZORDER` and `VACUUM`.
 # - Silver tables contain no array, struct or map columns, so Direct Lake and the SQL analytics endpoint can read them.
-# - Runs as the second step of the `pl_fda_one_time_build` pipeline, after `nb_fda_00_download_dataset`. Its default lakehouse is set when `nb_fda_install` installs it, so no lakehouse needs to be attached by hand.
+# - Reads the unzipped openFDA JSON files from `p_source_path`, a folder in the lakehouse Files section. It is a OneLake shortcut or an accepted external data share, so the raw files are not copied into the lakehouse. The installer sets this path.
+# - Runs as the first step of the `pl_fda_one_time_build` pipeline. Its default lakehouse is set when `nb_fda_install` installs it, so no lakehouse needs to be attached by hand.
 # 
-# See `medallion-architecture-plan.md` for the full design.
+# See `data-dictionary.html` for every table and column.
 
 
 # CELL ********************
@@ -71,7 +72,7 @@ p_quarters = ""            # comma-separated quarters to load, e.g. "2004q1,2025
 p_files_per_batch = 128    # target JSON files per Spark batch (whole quarters are never split); ~2 read waves on 64 cores
 p_finalize = True          # remove superseded report versions, then OPTIMIZE / VACUUM
 p_reset = False            # drop all Silver tables first and reload from scratch
-p_source_path = "Files/fda_ds_unzipped"
+p_source_path = "Files/fda_ds_unzipped"   # lakehouse folder (shortcut or external data share) holding the unzipped JSON files
 p_silver_schema = "silver"
 
 # METADATA ********************
@@ -299,7 +300,7 @@ def flag(c):
     return F.coalesce(F.trim(c) == "1", F.lit(False))
 
 
-# Drug identification (see medallion-architecture-plan.md §3.5).
+# Drug identification (see "Drug identification" in data-dictionary.html).
 SALT_WORDS = ["HYDROCHLORIDE", "HCL", "SODIUM", "POTASSIUM", "CALCIUM", "MAGNESIUM",
               "BESYLATE", "CITRATE", "SULFATE", "MESYLATE"]
 MINERALS = ["SODIUM", "POTASSIUM", "CALCIUM", "MAGNESIUM", "FERROUS", "ZINC"]
@@ -379,7 +380,8 @@ for f in notebookutils.fs.ls(p_source_path):
         files_by_quarter.setdefault(m.group(1), []).append(f.path)
 
 if not files_by_quarter:
-    raise ValueError(f"No openFDA JSON files found in {p_source_path}. Run nb_fda_00_download_dataset first.")
+    raise ValueError(f"No openFDA JSON files (e.g. 2025q4-drug-event-0001-of-0029.json) found directly in {p_source_path}. "
+                     "Check that the shortcut or external data share points at the folder of unzipped JSON files.")
 requested = [q.strip().lower() for q in p_quarters.split(",") if q.strip()]
 unknown_quarters = sorted(set(requested) - set(files_by_quarter))
 if unknown_quarters:

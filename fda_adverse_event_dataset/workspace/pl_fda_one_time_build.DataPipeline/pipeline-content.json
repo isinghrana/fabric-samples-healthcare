@@ -1,14 +1,14 @@
 {
     "properties": {
-        "description": "One-time build of the FDA adverse event medallion: download the openFDA files -> JSON (Bronze) -> Silver -> Gold, then refresh the FDA Adverse Events semantic model. Every step is restartable; rerunning skips files already downloaded and quarters already loaded.",
+        "description": "One-time build of the FDA adverse event medallion: the unzipped openFDA JSON files (Bronze, a OneLake shortcut or external data share in the lakehouse Files section) -> Silver -> Gold, then refresh the FDA Adverse Events semantic model. Every step is restartable; rerunning skips quarters already loaded.",
         "parameters": {
+            "p_source_path": {
+                "type": "string",
+                "defaultValue": "Files/fda_ds_unzipped"
+            },
             "p_quarters": {
                 "type": "string",
                 "defaultValue": ""
-            },
-            "p_overwrite_existing": {
-                "type": "bool",
-                "defaultValue": false
             },
             "p_files_per_batch": {
                 "type": "int",
@@ -41,50 +41,10 @@
         },
         "activities": [
             {
-                "name": "Download Dataset",
-                "description": "Download the openFDA drug adverse event zip files and unzip them into the lakehouse Files area.",
-                "type": "TridentNotebook",
-                "dependsOn": [],
-                "policy": {
-                    "timeout": "1.00:00:00",
-                    "retry": 1,
-                    "retryIntervalInSeconds": 300,
-                    "secureOutput": false,
-                    "secureInput": false
-                },
-                "typeProperties": {
-                    "notebookId": "57116169-e6d1-4148-9c32-b070d596804f",
-                    "workspaceId": "13e6d67e-3693-4f4a-898b-5d0949b4aa9c",
-                    "parameters": {
-                        "p_quarters": {
-                            "value": {
-                                "value": "@pipeline().parameters.p_quarters",
-                                "type": "Expression"
-                            },
-                            "type": "string"
-                        },
-                        "p_overwrite_existing": {
-                            "value": {
-                                "value": "@pipeline().parameters.p_overwrite_existing",
-                                "type": "Expression"
-                            },
-                            "type": "bool"
-                        }
-                    }
-                }
-            },
-            {
                 "name": "Load Silver",
                 "description": "Parse the openFDA JSON files into Silver Delta tables, deduplicate report versions, optimize.",
                 "type": "TridentNotebook",
-                "dependsOn": [
-                    {
-                        "activity": "Download Dataset",
-                        "dependencyConditions": [
-                            "Succeeded"
-                        ]
-                    }
-                ],
+                "dependsOn": [],
                 "policy": {
                     "timeout": "2.00:00:00",
                     "retry": 1,
@@ -127,6 +87,13 @@
                         "p_silver_schema": {
                             "value": {
                                 "value": "@pipeline().parameters.p_silver_schema",
+                                "type": "Expression"
+                            },
+                            "type": "string"
+                        },
+                        "p_source_path": {
+                            "value": {
+                                "value": "@pipeline().parameters.p_source_path",
                                 "type": "Expression"
                             },
                             "type": "string"

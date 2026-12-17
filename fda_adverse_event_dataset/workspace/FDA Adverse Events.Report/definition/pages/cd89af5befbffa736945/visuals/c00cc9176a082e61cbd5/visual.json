@@ -162,7 +162,7 @@
               {
                 "textRuns": [
                   {
-                    "value": "Data dictionary: fda_adverse_event_dataset/data-dictionary.md. Source: open.fda.gov/apis/drug/event.",
+                    "value": "Data dictionary: fda_adverse_event_dataset/data-dictionary.html. Source: open.fda.gov/apis/drug/event.",
                     "textStyle": {
                       "fontFamily": "Segoe UI",
                       "fontSize": "10pt",

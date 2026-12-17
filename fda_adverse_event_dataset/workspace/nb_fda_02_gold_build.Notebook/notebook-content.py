@@ -34,8 +34,8 @@
 # | `gold.agg_drug_reaction` | Suspect drug × reaction × period (reports ≥ `p_min_cases`) |
 # 
 # **Design notes**
-# - `dim_drug` has one row per rule-based `drug_name` from Silver (plan §3.5). Manufacturer and RxCUI columns are not included.
-# - The dataset disclaimer is documented in the plan (§8), not stored as a table.
+# - `dim_drug` has one row per rule-based `drug_name` from Silver (see "Drug identification" in `data-dictionary.html`). Manufacturer and RxCUI columns are not included.
+# - The dataset disclaimer is documented in `data-dictionary.html`, not stored as a table.
 # - Surrogate keys are deterministic `xxhash64` values of the natural key, so facts get their keys without joining to dimensions.
 # - Drugs and reactions connect only through the report. FAERS does not link a specific drug to a specific reaction.
 # - Reaction terms and drug indications are cleaned: `^` (a source encoding of an apostrophe) becomes `'`, whitespace is collapsed, and each term keeps its most common casing. Reaction keys hash the cleaned term, so `Albright^s disease` and `Albright's disease` are one reaction. Unknown-indication placeholders become NULL.
@@ -376,7 +376,7 @@ _ = pairs.unpersist()
 _ = suspect_p.unpersist()
 
 # Remove tables that earlier builds created: the dataset disclaimer is documented in
-# medallion-architecture-plan.md §8, and the PRR/ROR signal table is no longer built.
+# data-dictionary.html, and the PRR/ROR signal table is no longer built.
 spark.sql(f"DROP TABLE IF EXISTS {G}.ref_dataset_info")
 spark.sql(f"DROP TABLE IF EXISTS {G}.agg_drug_reaction_signal")
 
