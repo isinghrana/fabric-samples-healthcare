@@ -134,8 +134,7 @@ MAX_RETRIES = 4                          # retries after the first attempt, so u
 CONNECT_TIMEOUT_SECONDS = 30
 READ_TIMEOUT_SECONDS = 300               # longest wait between chunks, not for the whole file
 DOWNLOAD_CHUNK_SIZE = 8 * 1024 * 1024    # 8 MB
-REQUEST_DELAY_SECONDS = 0.25             # small delay before each request, including retries
-RETRY_WAIT_SECONDS = 10                  # wait before each retry
+RETRY_WAIT_SECONDS = 10                  # wait before each retry; the next file starts right away after a success
 MAX_CONSECUTIVE_FAILURES = 16            # stop starting new downloads after this many failures in a row
 PROGRESS_INTERVAL_SECONDS = 60
 UNZIP_CHUNK_SIZE = 16 * 1024 * 1024      # 16 MB
@@ -238,7 +237,7 @@ print(f"Files selected:      {len(download_items):,}  ({sum(i['size_mb'] for i i
 # 
 # Files download one at a time on the driver, largest first. Parallel downloads from the Fabric cluster were throttled by openFDA, so the notebook trades speed for reliability. The zips are written through the driver's `/lakehouse/default` mount.
 # 
-# - **Retries.** A file gets up to 5 attempts (4 retries), 10 seconds apart. Timeouts, dropped connections, incomplete or damaged downloads and HTTP 408, 425, 429 and 5xx are retried. HTTP 403, 404 and other 4xx errors fail at once. Each request waits 0.25 s first, to spread out requests. Timeouts are 30 s to connect and 300 s between chunks of data.
+# - **Retries.** A file gets up to 5 attempts (4 retries), 10 seconds apart. Timeouts, dropped connections, incomplete or damaged downloads and HTTP 408, 425, 429 and 5xx are retried. HTTP 403, 404 and other 4xx errors fail at once. After a successful download the next file starts right away. Timeouts are 30 s to connect and 300 s between chunks of data.
 # - **Early stop.** If 16 files fail in a row, openFDA is probably throttling or blocking the cluster. No new downloads start and the cell fails with a message to run the notebook again later, instead of spending hours on a blocked server.
 # - **Safe writes.** Data streams to a `.partial` file in 8 MB chunks. It is renamed only after its size matches `Content-Length` and it opens as a valid zip, so the unzip step never sees a half-downloaded file.
 # - **Restartable.** A zip that already exists and opens as a valid zip is skipped, unless `p_overwrite_existing` is `True`. A damaged zip is downloaded again. Re-running the notebook downloads only the files that are still missing.
@@ -350,7 +349,6 @@ class DownloadRun:
 
 def attempt_download(item, partial_path):
     """One HTTP attempt: stream the file to partial_path and check it. Returns (http_status, bytes)."""
-    time.sleep(REQUEST_DELAY_SECONDS)
     with http_session().get(item["url"], stream=True, timeout=(CONNECT_TIMEOUT_SECONDS, READ_TIMEOUT_SECONDS),
                             allow_redirects=True) as response:
         status = response.status_code
