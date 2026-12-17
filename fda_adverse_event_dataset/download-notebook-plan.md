@@ -1,6 +1,15 @@
 # Download notebook optimization plan
 
-> **Status:** implemented in the notebook; tested locally (§5.1). The Fabric test (§5.2) is still to do.
+> **Status:** implemented and tested in Fabric, then revised (§0).
+>
+> ## 0. Revision (2026-12-16): sequential download, unzip on driver threads
+>
+> A full run with 4 parallel downloads still hit openFDA throttling: there were many retries, and it ended in the early stop. The notebook now:
+> - downloads **one file at a time** (`MAX_PARALLEL_DOWNLOADS = 1`; the `p_max_parallel_downloads` parameter is removed)
+> - retries a failed file **4 times, 10 seconds apart**, with no back-off or `Retry-After` handling; the early stop after 16 failures in a row is kept
+> - **unzips on 8 threads on the driver** (`MAX_PARALLEL_UNZIPS = 8`) instead of Spark tasks, so the session uses **1 executor**
+>
+> Where the sections below differ from this, this revision wins.
 >
 > **Scope:** Step 2 (download) of [`nb_fda_00_download_dataset`](workspace/nb_fda_00_download_dataset.Notebook/notebook-content.py) only. Unzip (Step 3), the result check (Step 4), Silver and Gold are unchanged. Background on the earlier throttled runs is in [notebook-optimization-plan.md](notebook-optimization-plan.md).
 

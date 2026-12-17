@@ -31,7 +31,7 @@
 # **Size and run time**
 # - The dataset has about 1,800 files: one folder per quarter since 2004 plus an `all_other` folder.
 # - The zipped files total about 115 GB and the unzipped JSON about 580 GB.
-# - Downloading runs on the driver, with at most 8 files downloading at a time, so openFDA isn't flooded with requests. Unzipping runs as Spark tasks spread across the executors. Running it from a pipeline (or as a scheduled notebook run) avoids keeping an interactive session open.
+# - Everything runs on the driver. Files download one at a time, because parallel downloads from Fabric get throttled by openFDA. Unzipping runs 8 files at a time on driver threads. Running it from a pipeline (or as a scheduled notebook run) avoids keeping an interactive session open.
 # 
 # **How it runs**: this is the first step of the `pl_fda_one_time_build` pipeline (Download Dataset → Load Silver → Build Gold). It writes to the notebook's default lakehouse, which `nb_fda_install` sets when it installs the notebook, so no lakehouse needs to be attached by hand. If no default lakehouse is attached, the notebook stops with an error instead of writing to the driver's local disk.
 # 
@@ -41,7 +41,7 @@
 
 # ## Session size
 # 
-# Like the Silver and Gold notebooks, the session requests a fixed 8 executors (64 cores). The download step runs on the driver and doesn't need them; the unzip step does. Executors can take several minutes to join, usually while the download is still running. The unzip step doesn't wait for them either: it runs one Spark task per file, so there are always queued tasks and each executor picks up work as soon as it joins. This must be the first code cell.
+# The download and unzip steps both run on the driver and don't use Spark executors, so the session is kept as small as possible: one executor, the minimum a session can have, with a Medium (8-core, 56 GB) driver. This must be the first code cell.
 
 # CELL ********************
 
@@ -52,8 +52,8 @@
 # MAGIC     "executorCores": 8,
 # MAGIC     "executorMemory": "56g",
 # MAGIC     "conf": {
-# MAGIC         "spark.dynamicAllocation.minExecutors": "8",
-# MAGIC         "spark.dynamicAllocation.maxExecutors": "8"
+# MAGIC         "spark.dynamicAllocation.minExecutors": "1",
+# MAGIC         "spark.dynamicAllocation.maxExecutors": "1"
 # MAGIC     }
 # MAGIC }
 
@@ -68,13 +68,12 @@
 
 # ## Parameters
 # 
-# `p_max_parallel_downloads` sets how many files download at the same time, from 1 to 8 (higher values are lowered to 8). openFDA throttling (429/503) is handled by retries with back-off (Step 2).
+# Files download one at a time; openFDA throttling (429/503) and dropped connections are handled by retries (Step 2).
 
 # PARAMETERS CELL ********************
 
 p_quarters = ""                  # comma-separated quarters to process, e.g. "2004q1,2025q4,all_other"; empty = every file
 p_overwrite_existing = False     # True re-downloads and re-unzips files that already exist (use when openFDA republishes)
-p_max_parallel_downloads = 8     # files downloaded at the same time, 1-8
 p_download_folder = "fda_ds"
 p_unzip_folder = "fda_ds_unzipped"
 
@@ -89,7 +88,7 @@ p_unzip_folder = "fda_ds_unzipped"
 
 # ## Settings and helpers
 # 
-# Pipelines pass an empty parameter as `None`, so `param()` falls back to the default for blank values. Files are written through the default lakehouse's mount, `/lakehouse/default`. That mount exists on the driver **and on every executor**, so the Spark tasks can use plain Python file I/O against OneLake. The cell stops if no default lakehouse is attached.
+# Pipelines pass an empty parameter as `None`, so `param()` falls back to the default for blank values. Files are written with plain Python file I/O through the default lakehouse's mount on the driver, `/lakehouse/default`. The cell stops if no default lakehouse is attached.
 
 # CELL ********************
 
@@ -129,14 +128,14 @@ DOWNLOAD_DIRECTORY.mkdir(parents=True, exist_ok=True)
 UNZIP_DIRECTORY.mkdir(parents=True, exist_ok=True)
 
 METADATA_URL = "https://api.fda.gov/download.json"
-MAX_PARALLEL_DOWNLOADS = min(max(int(param(p_max_parallel_downloads, 8)), 1), 8)
-MAX_RETRIES = 5                          # retries after the first attempt, so up to 6 attempts per file
+MAX_PARALLEL_DOWNLOADS = 1               # sequential: parallel downloads get throttled by openFDA
+MAX_PARALLEL_UNZIPS = 8                  # unzip threads on the driver
+MAX_RETRIES = 4                          # retries after the first attempt, so up to 5 attempts per file
 CONNECT_TIMEOUT_SECONDS = 30
 READ_TIMEOUT_SECONDS = 300               # longest wait between chunks, not for the whole file
 DOWNLOAD_CHUNK_SIZE = 8 * 1024 * 1024    # 8 MB
 REQUEST_DELAY_SECONDS = 0.25             # small delay before each request, including retries
-RETRY_WAITS_SECONDS = [5, 10, 20, 40, 60]  # wait before retry 1..5, plus up to 20% jitter
-MAX_RETRY_AFTER_SECONDS = 120            # cap on a server-sent Retry-After
+RETRY_WAIT_SECONDS = 10                  # wait before each retry
 MAX_CONSECUTIVE_FAILURES = 16            # stop starting new downloads after this many failures in a row
 PROGRESS_INTERVAL_SECONDS = 60
 UNZIP_CHUNK_SIZE = 16 * 1024 * 1024      # 16 MB
@@ -168,7 +167,7 @@ def summarize(step, results, start, done_status):
 
 print(f"Quarters:           {', '.join(sorted(QUARTERS)) if QUARTERS else 'all'}")
 print(f"Overwrite existing: {OVERWRITE_EXISTING}")
-print(f"Parallel downloads: {MAX_PARALLEL_DOWNLOADS}")
+print(f"Parallel unzips:     {MAX_PARALLEL_UNZIPS}")
 print(f"Download folder:    {DOWNLOAD_DIRECTORY}")
 print(f"Unzip folder:       {UNZIP_DIRECTORY}")
 
@@ -235,31 +234,29 @@ print(f"Files selected:      {len(download_items):,}  ({sum(i['size_mb'] for i i
 
 # MARKDOWN ********************
 
-# ## Step 2: Download the zip files on the driver
+# ## Step 2: Download the zip files, one at a time
 # 
-# Downloading is limited by the network, not the CPU, so it runs on the driver in a pool of `p_max_parallel_downloads` threads (8 by default, never more than 8). Files are queued largest first so the biggest files don't finish last. The zips are written through the driver's `/lakehouse/default` mount.
+# Files download one at a time on the driver, largest first. Parallel downloads from the Fabric cluster were throttled by openFDA, so the notebook trades speed for reliability. The zips are written through the driver's `/lakehouse/default` mount.
 # 
-# - **Retries with capped waits.** A file gets up to 6 attempts (5 retries). Timeouts, dropped connections, incomplete or damaged downloads and HTTP 408, 425, 429 and 5xx are retried after 5, 10, 20, 40 and 60 seconds (plus a little random jitter). A `Retry-After` header from the server is honoured up to 120 seconds. HTTP 403, 404 and other 4xx errors fail at once. Each request waits 0.25 s first, to spread out requests. Timeouts are 30 s to connect and 300 s between chunks of data.
-# - **Early stop.** If 16 files fail in a row, openFDA is probably throttling or blocking the cluster. No new downloads start, running downloads stop retrying, and the cell fails with a message to run the notebook again later, instead of spending hours on a blocked server.
+# - **Retries.** A file gets up to 5 attempts (4 retries), 10 seconds apart. Timeouts, dropped connections, incomplete or damaged downloads and HTTP 408, 425, 429 and 5xx are retried. HTTP 403, 404 and other 4xx errors fail at once. Each request waits 0.25 s first, to spread out requests. Timeouts are 30 s to connect and 300 s between chunks of data.
+# - **Early stop.** If 16 files fail in a row, openFDA is probably throttling or blocking the cluster. No new downloads start and the cell fails with a message to run the notebook again later, instead of spending hours on a blocked server.
 # - **Safe writes.** Data streams to a `.partial` file in 8 MB chunks. It is renamed only after its size matches `Content-Length` and it opens as a valid zip, so the unzip step never sees a half-downloaded file.
 # - **Restartable.** A zip that already exists and opens as a valid zip is skipped, unless `p_overwrite_existing` is `True`. A damaged zip is downloaded again. Re-running the notebook downloads only the files that are still missing.
 # 
-# **Status while it runs.** Each file prints a line when it starts and when it finishes (`OK`, `SKIP`, `RETRY` with the reason and the wait, or `FAIL` with the reason). Every 60 seconds a progress line shows how many files are downloading, downloaded, skipped, failed and queued, the GB downloaded, the speed and an estimate of the time left. At the end a summary lists every failed file, and a run log with every file's outcome and attempts is written to `Files/fda_ds_download_status/<run ID>.json`. The cell fails if any file could not be downloaded.
+# **Status while it runs.** Each file prints a line when it starts and when it finishes (`OK`, `SKIP`, `RETRY` with the reason and the wait, or `FAIL` with the reason). Every 60 seconds a progress line shows the file being downloaded and how many files are downloaded, skipped, failed and queued, the GB downloaded, the speed and an estimate of the time left. At the end a summary lists every failed file, and a run log with every file's outcome and attempts is written to `Files/fda_ds_download_status/<run ID>.json`. The cell fails if any file could not be downloaded.
 
 # CELL ********************
 
-import random
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from email.utils import parsedate_to_datetime
 
 RETRYABLE_HTTP_STATUS = {408, 425, 429, 500, 502, 503, 504}
 MAX_ATTEMPTS = MAX_RETRIES + 1
 
 
 class RetryableError(Exception):
-    def __init__(self, reason, http_status=None, retry_after=None):
+    def __init__(self, reason, http_status=None):
         super().__init__(reason)
-        self.http_status, self.retry_after = http_status, retry_after
+        self.http_status = http_status
 
 
 class PermanentError(Exception):
@@ -279,20 +276,6 @@ def is_valid_zip(path):
             return len(zip_ref.infolist()) > 0
     except Exception:
         return False
-
-
-def retry_after_seconds(response):
-    """Seconds from a Retry-After header (a number or an HTTP date), or None."""
-    value = response.headers.get("Retry-After")
-    if not value:
-        return None
-    try:
-        return max(0.0, float(value))
-    except ValueError:
-        try:
-            return max(0.0, (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds())
-        except Exception:
-            return None
 
 
 _thread_state = threading.local()
@@ -356,11 +339,11 @@ class DownloadRun:
             queued = self.total - len(self.finished) - len(self.active)
             remaining_mb = sum(item["size_mb"] for n, item in enumerate(self.queue, 1) if n not in self.finished)
             eta = f"~{remaining_mb * 1024**2 / rate / 60:,.0f} min left" if rate > 0 else "time left unknown"
-            longest = ""
+            current = "idle"
             if self.active:
                 name, started = min(self.active.items(), key=lambda kv: kv[1])
-                longest = f" (longest: {name} {(time.time() - started) / 60:.1f} min)"
-            print(f"{utc_now()[11:]}  PROGRESS  downloading {len(self.active)}{longest} | downloaded {self.counts['downloaded']:,}  "
+                current = f"{name} ({(time.time() - started) / 60:.1f} min)"
+            print(f"{utc_now()[11:]}  PROGRESS  now: {current} | downloaded {self.counts['downloaded']:,}  "
                   f"skipped {self.counts['skipped']:,}  failed {self.counts['failed']:,}  queued {queued:,} | "
                   f"{self.downloaded_bytes / 1024**3:,.2f} GB  {rate / 1024**2:,.1f} MB/s  {eta}", flush=True)
 
@@ -372,7 +355,7 @@ def attempt_download(item, partial_path):
                             allow_redirects=True) as response:
         status = response.status_code
         if status in RETRYABLE_HTTP_STATUS:
-            raise RetryableError(f"HTTP {status}", status, retry_after_seconds(response))
+            raise RetryableError(f"HTTP {status}", status)
         if status >= 400:
             raise PermanentError(f"HTTP {status}", status)
         expected_size = response.headers.get("Content-Length")
@@ -451,14 +434,8 @@ def download_one(run, number, item):
                     record["status"] = "failed"
                     run.log(number, "FAIL", name, f"{why}: {reason}")
                     return record
-                retry_after = getattr(error, "retry_after", None)
-                if retry_after is not None:
-                    pause = min(retry_after, MAX_RETRY_AFTER_SECONDS)
-                else:
-                    base = RETRY_WAITS_SECONDS[min(attempt, len(RETRY_WAITS_SECONDS)) - 1]
-                    pause = base * (1 + random.uniform(0, 0.2))
-                run.log(number, "RETRY", name, f"attempt {attempt + 1}/{MAX_ATTEMPTS} in {pause:.0f} s: {reason}")
-                if run.stop.wait(pause):
+                run.log(number, "RETRY", name, f"attempt {attempt + 1}/{MAX_ATTEMPTS} in {RETRY_WAIT_SECONDS} s: {reason}")
+                if run.stop.wait(RETRY_WAIT_SECONDS):
                     record["status"] = "failed"
                     run.log(number, "FAIL", name, f"early stop: {reason}")
                     return record
@@ -482,7 +459,7 @@ def write_run_log(run):
                        "settings": {"max_parallel_downloads": MAX_PARALLEL_DOWNLOADS, "max_retries": MAX_RETRIES,
                                     "connect_timeout_seconds": CONNECT_TIMEOUT_SECONDS,
                                     "read_timeout_seconds": READ_TIMEOUT_SECONDS,
-                                    "retry_waits_seconds": RETRY_WAITS_SECONDS,
+                                    "retry_wait_seconds": RETRY_WAIT_SECONDS,
                                     "max_consecutive_failures": MAX_CONSECUTIVE_FAILURES,
                                     "overwrite_existing": OVERWRITE_EXISTING},
                        "counts": dict(run.counts), "downloaded_bytes": run.downloaded_bytes,
@@ -497,7 +474,7 @@ def write_run_log(run):
 download_queue = sorted(download_items, key=lambda i: i["size_mb"], reverse=True)
 RUN_ID = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 run = DownloadRun(download_queue)
-print(f"Downloading {len(download_queue):,} files, {MAX_PARALLEL_DOWNLOADS} at a time (run {RUN_ID})")
+print(f"Downloading {len(download_queue):,} files, one at a time (run {RUN_ID})")
 
 pool = ThreadPoolExecutor(max_workers=MAX_PARALLEL_DOWNLOADS, thread_name_prefix="download")
 try:
@@ -542,16 +519,16 @@ if failures:
 
 # MARKDOWN ********************
 
-# ## Step 3: Unzip the files on the executors
+# ## Step 3: Unzip the files on the driver
 # 
-# Each zip becomes its own Spark task, and the tasks are queued largest first so the biggest files don't finish last. With 8 executors, 64 files are unzipped at the same time.
+# The zips are unzipped by 8 threads on the driver, largest first so the biggest files don't finish last. Each file prints a line when it's unzipped, skipped or failed.
 # 
 # Each zip is expected to hold exactly one JSON file. A zip with zero or several files is reported as failed, so a change in the openFDA format is noticed instead of silently loading the wrong file. Extraction streams the JSON in 16 MB chunks, so even files of close to 1 GB are never fully loaded into memory. Like the download, output goes to a `.partial` file that is renamed when complete, and JSON files that already exist are skipped.
 
 # CELL ********************
 
 def unzip_file(item):
-    """Spark task: extract the single JSON file from one zip, returning (file, status, bytes, error)."""
+    """Extract the single JSON file from one zip, returning (file, status, bytes, error)."""
     output_path = item["json_path"]
     partial_path = output_path + ".partial"
     try:
@@ -578,9 +555,25 @@ def unzip_file(item):
 
 unzip_items = sorted(download_items, key=lambda i: i["size_mb"], reverse=True)
 
+unzip_width = len(str(len(unzip_items)))
+unzip_print_lock = threading.Lock()
+
+
+def unzip_and_report(number, item):
+    started = time.time()
+    result = unzip_file(item)
+    name, status, size, error = result
+    detail = error if error else f"{size / 1024**2:,.1f} MB  {time.time() - started:,.1f} s"
+    with unzip_print_lock:
+        print(f"{utc_now()[11:]}  [{number:>{unzip_width}}/{len(unzip_items)}]  {status.upper():<8}  {name:<45}  {detail}",
+              flush=True)
+    return result
+
+
+print(f"Unzipping {len(unzip_items):,} files, {MAX_PARALLEL_UNZIPS} at a time")
 start = time.time()
-sc.setJobDescription(f"Unzip {len(unzip_items):,} openFDA files")
-unzip_results = sc.parallelize(unzip_items, len(unzip_items)).map(unzip_file).collect()
+with ThreadPoolExecutor(max_workers=MAX_PARALLEL_UNZIPS, thread_name_prefix="unzip") as unzip_pool:
+    unzip_results = list(unzip_pool.map(lambda pair: unzip_and_report(*pair), enumerate(unzip_items, start=1)))
 summarize("Unzip", unzip_results, start, "unzipped")
 
 # METADATA ********************
