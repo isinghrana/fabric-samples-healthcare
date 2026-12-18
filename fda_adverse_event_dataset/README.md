@@ -39,13 +39,13 @@ Note the folder's path, starting with `Files/`, for example `Files/fda_ds_unzipp
 
 1. Download [install/nb_fda_install.ipynb](./install/nb_fda_install.ipynb).
 2. In the workspace, select **Import → Notebook → From this computer** and pick the file.
-3. Open the notebook. In its **Parameters** cell, set:
-   - `p_lakehouse_name`: the lakehouse from step 1
+3. Open the notebook. In its **Parameters** cell, replace `<TODO>` in:
+   - `p_lakehouse_name`: the lakehouse from step 1, for example `fda_adverse_events_lakehouse`
    - `p_source_folder`: the folder from step 2, for example `Files/fda_ds_unzipped`
 4. Select **Run all**. You don't need to attach a lakehouse.
 
 The installer:
-- checks that the lakehouse exists with schemas enabled and that `p_source_folder` holds openFDA JSON files. If a check fails, it stops before it creates anything;
+- first checks that both parameters are set, that the lakehouse exists with schemas enabled, and that `p_source_folder` holds openFDA JSON files. If a check fails, it stops with an error that says what to fix, before it downloads or creates anything;
 - installs the two notebooks and the pipeline from this repository, with the lakehouse as the notebooks' default lakehouse and the pipeline reading `p_source_folder`;
 - installs the **FDA Adverse Events** semantic model and report, pointed at the lakehouse. They exist right away, but the report shows data only after the pipeline's Build Gold step, which refreshes the model;
 - starts the pipeline (Load Silver → Build Gold), then finishes without waiting for it.
